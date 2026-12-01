@@ -3,16 +3,18 @@
 {{- if not (regexMatch "@sha256:[a-f0-9]{64}$" $image) }}
 {{- fail "evalhub.provider.adapterImage must be pinned by digest (...@sha256:<64 hex>), not a tag" }}
 {{- end }}
+{{- $ns := required "evalhub.provider.namespace is required: RHOAI's applications namespace (DSCInitialization spec.applicationsNamespace)" .Values.evalhub.provider.namespace }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  # The name changes with the image, so a new adapter changes the Hub's pod template (the
-  # operator mounts tenant ConfigMaps by name) and the Hub restarts with it.
-  name: {{ printf "%s-provider-%s" $id ($image | sha256sum | trunc 8) }}
-  namespace: {{ .Release.Namespace }}
+  # A system provider: the operator copies it into each Hub that lists the ID in
+  # spec.providers. Hub 1.0.3 loads only top-level provider files, and the operator mounts
+  # tenant ConfigMaps in providers/tenant/, so a tenant ConfigMap is never loaded.
+  name: {{ printf "%s-evalhub-provider" $id }}
+  namespace: {{ $ns }}
   labels:
     {{- include "evalhub-platform.labels" . | nindent 4 }}
-    trustyai.opendatahub.io/evalhub-provider-type: tenant
+    trustyai.opendatahub.io/evalhub-provider-type: system
     trustyai.opendatahub.io/evalhub-provider-name: {{ $id }}
 data:
   {{ $id }}.yaml: |

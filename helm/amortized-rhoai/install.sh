@@ -141,6 +141,35 @@ hub_off() {
   echo ">> Eval Hub OFF: $1"
   echo ">>   New users' evaluations use the native engine. EVALHUB=on makes this an error."
 }
+# The operator copies a system provider into a Hub only when spec.providers lists it. The
+# added-provider annotation tells uninstall.sh to take the entry out; the provider-image
+# annotation makes the operator copy a new adapter in.
+EH_PROVIDER=amortized
+eh_add_provider() {
+  local providers op want="$EH_NAME-provider-$EH_PROVIDER"
+  providers="$(oc get evalhub "$EH_NAME" -n "$EH_NS" -o jsonpath='{.spec.providers[*]}')" || return 1
+  case " $providers " in
+    *" $EH_PROVIDER "*) ;;
+    *)
+      if [ -n "$providers" ]; then
+        op="{\"op\":\"add\",\"path\":\"/spec/providers/-\",\"value\":\"$EH_PROVIDER\"}"
+      else
+        op="{\"op\":\"add\",\"path\":\"/spec/providers\",\"value\":[\"$EH_PROVIDER\"]}"
+      fi
+      oc patch evalhub "$EH_NAME" -n "$EH_NS" --type json -p "[$op]" || return 1
+      oc annotate evalhub "$EH_NAME" -n "$EH_NS" "amortized.ai/added-provider=$EH_PROVIDER" --overwrite || return 1
+      ;;
+  esac
+  oc annotate evalhub "$EH_NAME" -n "$EH_NS" "amortized.ai/provider-image=${EH_ADAPTER##*@}" --overwrite || return 1
+  for _ in $(seq 1 60); do
+    case " $(oc get deploy "$EH_NAME" -n "$EH_NS" -o jsonpath='{.spec.template.spec.volumes[*].projected.sources[*].configMap.name}' 2>/dev/null) " in
+      *" $want "*) oc rollout status "deploy/$EH_NAME" -n "$EH_NS" --timeout="${EVALHUB_WAIT:-300}s"; return ;;
+    esac
+    sleep 5
+  done
+  echo >&2 ">> the operator didn't mount $want in the Hub within 5 minutes"
+  return 1
+}
 if [ "$EVALHUB" = off ]; then
   echo ">> [2/3] EVALHUB=off — skipping Eval Hub; evaluations use the native engine"
 else
@@ -174,6 +203,7 @@ else
         --set "evalhub.name=$EH_NAME" \
         --set "evalhub.mlflowTrackingUri=$MLFLOW_URI" \
         --set "evalhub.provider.adapterImage=$EH_ADAPTER" \
+        --set "evalhub.provider.namespace=$EH_APPNS" \
         --set "evalhub.serverAccess.enabled=$server_access" \
         ${DB_ARGS[@]+"${DB_ARGS[@]}"}; then
       hub_ready=0
@@ -181,6 +211,10 @@ else
     elif ! oc wait "evalhub/$EH_NAME" -n "$EH_NS" --for=condition=Ready --timeout="${EVALHUB_WAIT:-300}s"; then
       hub_ready=0
       hub_off "Hub $EH_NS/$EH_NAME isn't Ready after ${EVALHUB_WAIT:-300}s: $(eh_hub_not_ready "$EH_NAME" "$EH_NS") (left installed: oc get evalhub -n $EH_NS)"
+    fi
+    if [ "$hub_ready" = 1 ] && ! eh_add_provider; then
+      hub_ready=0
+      hub_off "couldn't list Amortized's provider on Hub $EH_NS/$EH_NAME (output above)"
     fi
     if [ "$hub_ready" = 1 ]; then
       echo ">> Eval Hub ON: $EH_URL"

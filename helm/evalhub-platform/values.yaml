@@ -23,11 +23,14 @@ evalhub:
     # (postgresql://user:password@host:5432/db?sslmode=...).
     existingSecret: ""
 
-  # Amortized's task provider. The operator mounts every ConfigMap in the Hub's namespace
-  # labelled trustyai.opendatahub.io/evalhub-provider-type=tenant, so this adds no
-  # ConfigMap to RHOAI's namespace and doesn't change the Hub's spec.providers.
+  # Amortized's task provider, a system provider ConfigMap in RHOAI's applications namespace.
+  # The operator copies it into a Hub only when the Hub's spec.providers lists the ID;
+  # install.sh adds it there and uninstall.sh takes it out.
   provider:
     id: amortized
+    # RHOAI's applications namespace (DSCInitialization spec.applicationsNamespace), where the
+    # operator looks up system providers. install.sh passes the cluster's.
+    namespace: redhat-ods-applications
     # ghcr.io/amortized-ai/evalhub-adapter@sha256:<digest>. A digest, never a tag: the
     # server checks the image it runs against this pin. install.sh resolves :latest to its
     # digest unless a release file sets this.

@@ -13,11 +13,12 @@ runs the Hub. This chart only declares it.
 |---|---|---|
 | `EvalHub` `evalhub` | `true` | A multi-tenant Hub. It serves every namespace labelled `evalhub.trustyai.opendatahub.io/tenant`; studio-gateway labels each user namespace. |
 | Postgres (`evalhub-postgres` Deployment, PVC, Service) and Secret `evalhub-db` | `true`, `database.bundled` | The Hub's database. The password is generated once and kept on upgrades. |
-| ConfigMap `amortized-provider-<hash>` | always | Amortized's task provider, with the adapter image by digest. |
+| ConfigMap `amortized-evalhub-provider`, in RHOAI's applications namespace | always | Amortized's task provider, with the adapter image by digest. |
 | NetworkPolicy `<hub>-amortized-server` | always (`serverAccess.enabled`) | Lets Amortized servers in tenant namespaces reach the Hub API on 8443. |
 
 With `evalhub.create: false` the release reuses the Hub already in its namespace. It then
-creates only the provider ConfigMap and the NetworkPolicy.
+creates only the provider ConfigMap and the NetworkPolicy. Either way, `install.sh` adds the
+provider's ID to the Hub's `spec.providers`.
 
 ## What the operator does (RHOAI 3.6)
 
@@ -27,17 +28,22 @@ creates only the provider ConfigMap and the NetworkPolicy.
 - **Tenant namespaces.** In each one it creates the job ServiceAccount
   `<hub>-<hub namespace>-job` and the Hub's job and user RBAC. It copies the MLflow CA
   bundle `<hub>-mlflow-ca-bundle` there too.
-- **Providers.** It mounts every ConfigMap in the Hub's namespace labelled
-  `trustyai.opendatahub.io/evalhub-provider-type=tenant`. So the provider needs no write to
-  RHOAI's namespace and no change to the Hub's `spec.providers`.
+- **Providers.** For each ID in the Hub's `spec.providers`, it copies the ConfigMap labelled
+  `trustyai.opendatahub.io/evalhub-provider-type=system` and
+  `trustyai.opendatahub.io/evalhub-provider-name=<id>` from RHOAI's applications namespace
+  into the Hub and mounts it with the built-in providers. It mounts tenant-labelled
+  ConfigMaps in `providers/tenant/`, which Hub 1.0.3 doesn't read.
 
 ## Why each piece
 
-- **No `providers` or `collections` in the `EvalHub`.** They stay at the CRD defaults,
-  RHOAI's built-in ones. An empty list doesn't stick: the operator's update drops it, the
-  default returns, and the next `helm upgrade` conflicts on the field.
-- **Provider ConfigMap named after the image.** The operator mounts tenant ConfigMaps by
-  name, so a new adapter image changes the Hub's pod template and restarts it.
+- **No `providers` or `collections` in the `EvalHub` template.** They stay at the CRD
+  defaults, RHOAI's built-in ones. An empty list doesn't stick: the operator's update drops
+  it, the default returns, and the next `helm upgrade` conflicts on the field. `install.sh`
+  appends `amortized` to `providers` outside Helm.
+- **The provider in `spec.providers`.** The operator copies only listed providers.
+  `install.sh` adds the ID when it's missing, marks the Hub with
+  `amortized.ai/added-provider`, and sets `amortized.ai/provider-image` to the adapter digest
+  so the operator copies a new adapter in. `uninstall.sh` removes the entry it added.
 - **The NetworkPolicy.** The operator's own policy on the Hub admits only the router, the
   dashboard, the operator, Prometheus and evaluation jobs. Amortized's server calls the Hub
   API itself, which still checks every caller's token. Policies add up. On an operator that
@@ -56,6 +62,7 @@ creates only the provider ConfigMap and the NetworkPolicy.
 | `evalhub.database.size` | `10Gi` | |
 | `evalhub.database.existingSecret` | | with `bundled: false`: a Secret here with key `db-url` |
 | `evalhub.provider.id` | `amortized` | the provider ID the server submits to |
+| `evalhub.provider.namespace` | `redhat-ods-applications` | RHOAI's applications namespace, where the operator looks up system providers |
 | `evalhub.provider.adapterImage` | | `ghcr.io/amortized-ai/evalhub-adapter@sha256:…` (a digest is required) |
 | `evalhub.serverAccess.enabled` | `true` | the NetworkPolicy above |
 

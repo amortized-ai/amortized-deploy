@@ -19,6 +19,7 @@
 #   EH_INFO         what was found, one per line
 #   EH_MODE         create | reuse
 #   EH_NS EH_NAME EH_URL EH_ADAPTER
+#   EH_APPNS        RHOAI's applications namespace, where the provider ConfigMap goes
 #   EH_DB_SECRET    the existing-database Secret (create only), or empty for bundled Postgres
 #   EH_RHOAI EH_HUB EH_RHOAI35      versions found; EH_RHOAI35=1 when running on 3.5.x
 
@@ -44,6 +45,13 @@ eh_minor() { printf '%s' "${1#v}" | awk -F. '{ print $1 "." $2 }'; }
 # eh_image_info IMAGE — `oc image info` text output for linux/amd64 (it has no jsonpath output).
 eh_image_info() { oc image info "$1" --filter-by-os linux/amd64 2>/dev/null || true; }
 
+# eh_hub_is_ours NS NAME — the Hub came from the evalhub-platform release. install.sh keeps
+# managing it as created: reusing it would render the release without the Hub and its
+# database, and Helm would delete them.
+eh_hub_is_ours() {
+  [ "$(oc get evalhub "$2" -n "$1" -o jsonpath='{.metadata.annotations.meta\.helm\.sh/release-name}' 2>/dev/null)" = evalhub-platform ]
+}
+
 # eh_hub_not_ready NAME NS — the Hub's Ready message, or a stand-in when it has none yet.
 eh_hub_not_ready() {
   local msg
@@ -58,7 +66,7 @@ eh_info() { EH_INFO="${EH_INFO:+$EH_INFO
 
 evalhub_check() {
   EH_OK=1; EH_WHY=""; EH_WARNINGS=""; EH_INFO=""; EH_MODE=""; EH_NS=""; EH_NAME=""
-  EH_URL=""; EH_ADAPTER=""; EH_DB_SECRET=""; EH_RHOAI=""; EH_HUB=""; EH_RHOAI35=0
+  EH_URL=""; EH_ADAPTER=""; EH_DB_SECRET=""; EH_RHOAI=""; EH_HUB=""; EH_RHOAI35=0; EH_APPNS=""
 
   # 1. The operator: the EvalHub CRD comes with RHOAI's TrustyAI component.
   if ! oc get crd evalhubs.trustyai.opendatahub.io >/dev/null 2>&1; then
@@ -71,6 +79,7 @@ evalhub_check() {
   local appns
   appns="$(oc get dscinitialization -o jsonpath='{.items[0].spec.applicationsNamespace}' 2>/dev/null || true)"
   appns="${appns:-redhat-ods-applications}"
+  EH_APPNS="$appns"
   if [ -z "$EH_RHOAI" ]; then
     eh_fail "can't read the RHOAI version (DSCInitialization status.release.version)"
     return
@@ -101,6 +110,7 @@ evalhub_check() {
       '$1 == ns && (want == "" || $2 == want) { print $2; exit }')"
     if [ -n "$here" ]; then
       EH_MODE=reuse; EH_NAME="$here"
+      if eh_hub_is_ours "$EH_NS" "$EH_NAME"; then EH_MODE=create; fi
     elif [ "$n" -gt 0 ]; then
       eh_fail "a multi-tenant Hub already runs at $(printf '%s' "$multi" | awk 'NR == 1' | tr ' ' /); reuse it (unset EVALHUB_NAMESPACE) instead of creating a second in $EH_NS"
       return
@@ -111,6 +121,7 @@ evalhub_check() {
     EH_MODE=create; EH_NS=amortized-evalhub; EH_NAME="${EVALHUB_NAME:-evalhub}"
   elif [ "$n" -eq 1 ]; then
     EH_MODE=reuse; EH_NS="${multi%% *}"; EH_NAME="${multi##* }"
+    if eh_hub_is_ours "$EH_NS" "$EH_NAME"; then EH_MODE=create; fi
   else
     eh_fail "$n multi-tenant Hubs found; pick one with EVALHUB_NAMESPACE (and EVALHUB_NAME): $(printf '%s' "$multi" | tr ' ' / | tr '\n' ' ')"
     return
@@ -224,11 +235,13 @@ evalhub_check() {
   esac
   eh_info "task adapter $EH_ADAPTER"
 
-  # 7. Privileges in the Hub namespace.
+  # 7. Privileges: the chart's objects, the provider ConfigMap, the Hub's spec.providers.
   local r
   for r in configmaps networkpolicies.networking.k8s.io; do
     oc auth can-i create "$r" -n "$EH_NS" >/dev/null 2>&1 || { eh_fail "can't create $r in $EH_NS"; return; }
   done
+  oc auth can-i create configmaps -n "$EH_APPNS" >/dev/null 2>&1 || { eh_fail "can't create configmaps in $EH_APPNS (Amortized's provider)"; return; }
+  oc auth can-i patch evalhubs.trustyai.opendatahub.io -n "$EH_NS" >/dev/null 2>&1 || { eh_fail "can't patch evalhubs in $EH_NS (the Hub's spec.providers)"; return; }
   if [ "$EH_MODE" = create ]; then
     local need=evalhubs.trustyai.opendatahub.io
     if [ -z "$EH_DB_SECRET" ]; then need="$need secrets persistentvolumeclaims services deployments.apps"; fi

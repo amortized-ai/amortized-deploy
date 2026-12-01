@@ -17,8 +17,9 @@ spec:
     secret: {{ include "evalhub-platform.dbSecret" . }}
   # providers and collections stay at the CRD defaults (RHOAI's built-in ones). An empty list
   # doesn't stick: the operator's update drops it, the default comes back, and the next
-  # `helm upgrade` conflicts on the field. Amortized's provider is a tenant ConfigMap
-  # (provider.yaml). The operator sets MLflow's workspace, token and CA; only the URL is ours.
+  # `helm upgrade` conflicts on the field. install.sh appends Amortized's provider to
+  # spec.providers (see provider.yaml). The operator sets MLflow's workspace, token and CA;
+  # only the URL is ours.
   env:
     - name: MLFLOW_TRACKING_URI
       value: {{ required "evalhub.mlflowTrackingUri is required: the Hub saves evaluations to RHOAI's MLflow" .Values.evalhub.mlflowTrackingUri | quote }}

@@ -129,9 +129,11 @@ With Hub off, evaluations run on Amortized's native engine.
 
 Which Hub:
 
-- **Reuse.** The cluster's only multi-tenant `EvalHub` is reused. The release then adds two
-  objects to that Hub's namespace: Amortized's task provider (a ConfigMap) and a
-  NetworkPolicy that lets Amortized servers reach the Hub. It doesn't edit the Hub.
+- **Reuse.** The cluster's only multi-tenant `EvalHub` is reused (one that install created
+  stays managed as created). The release adds Amortized's task provider (a ConfigMap in
+  RHOAI's applications namespace) and a NetworkPolicy that lets Amortized servers reach the
+  Hub. `install.sh` also adds `amortized` to the Hub's `spec.providers`, which restarts the
+  Hub; `uninstall.sh` takes it out again.
 - **Create.** With none, it creates `evalhub` in `amortized-evalhub`, with its own Postgres.
   To use an existing database instead, create the namespace and a Secret there with the key
   `db-url` (`postgresql://user:password@host:5432/db?sslmode=require`), then set
@@ -176,8 +178,8 @@ the enterprise MLflow** and other users' backends. It runs:
    (dashboard reverts to the `federation-config` ConfigMap baseline; operator back to
    `Ready=True`) and delete the copied `openshell-client-tls` Secret.
 2. `helm uninstall evalhub-platform` — the Hub and its database if install created them, or
-   only Amortized's provider and NetworkPolicy on a reused Hub. The Hub namespace is deleted
-   only if install created it.
+   only Amortized's provider (its ConfigMap and its `spec.providers` entry) and NetworkPolicy
+   on a reused Hub. The Hub namespace is deleted only if install created it.
 3. `openshell-platform/uninstall.sh <openshell-ns>` — the Sandbox CRs, the `openshell-platform`
    release, the `sandboxes.agents.x-k8s.io` CRD, and ns `<openshell-ns>` + `agent-sandbox-system`.
    (Plain `helm uninstall` leaves the CRD + namespace behind — hence the script.)

@@ -8,7 +8,8 @@
 #      nav — reverting to the federation-config ConfigMap baseline, operator back to Ready —
 #      and delete the copied openshell-client-tls Secret);
 #   2. the evalhub-platform release: the Hub and its database when install created them, or
-#      only Amortized's provider and network policy on a reused Hub; plus the Hub namespace
+#      only Amortized's provider (its ConfigMap and its spec.providers entry) and network
+#      policy on a reused Hub; plus the Hub namespace
 #      when install created it (label amortized.ai/created-by=amortized-deploy);
 #   3. the openshell-platform release + the sandboxes CRD + ns openshell/agent-sandbox-system
 #      (via that chart's uninstall.sh, since plain `helm uninstall` leaves the CRD + ns);
@@ -35,6 +36,18 @@ helm uninstall amortized-rhoai -n "$GATEWAY_NS" 2>/dev/null || echo "   (release
 echo ">> [2/5] uninstall evalhub-platform (the Hub install created, or Amortized's provider on a reused one)"
 hub_ns="$(helm list -A --filter '^evalhub-platform$' --no-headers 2>/dev/null | awk 'NR == 1 { print $2 }')"
 if [ -n "$hub_ns" ]; then
+  # install.sh listed Amortized's provider on the Hub; take it out first, or the operator
+  # can't reconcile the Hub once the provider ConfigMap is gone.
+  for hub in $(oc get evalhub -n "$hub_ns" -o name 2>/dev/null); do
+    added="$(oc get "$hub" -n "$hub_ns" -o jsonpath='{.metadata.annotations.amortized\.ai/added-provider}' 2>/dev/null)"
+    if [ -n "$added" ]; then
+      idx="$(oc get "$hub" -n "$hub_ns" -o jsonpath='{range .spec.providers[*]}{@}{"\n"}{end}' 2>/dev/null | awk -v p="$added" '$0 == p { print NR - 1; exit }')"
+      if [ -n "$idx" ]; then
+        oc patch "$hub" -n "$hub_ns" --type json -p "[{\"op\":\"remove\",\"path\":\"/spec/providers/$idx\"}]" || echo "   (couldn't take $added out of $hub — continuing)"
+      fi
+    fi
+    oc annotate "$hub" -n "$hub_ns" amortized.ai/added-provider- amortized.ai/provider-image- >/dev/null 2>&1 || true
+  done
   # --wait: the EvalHub's finalizer lets the operator clean up its tenant namespaces first.
   helm uninstall evalhub-platform -n "$hub_ns" --wait --timeout 5m || echo "   (uninstall failed — continuing)"
   if [ "$(oc get ns "$hub_ns" -o jsonpath='{.metadata.labels.amortized\.ai/created-by}' 2>/dev/null)" = amortized-deploy ]; then

@@ -1,0 +1,45 @@
+# Eval Hub for Amortized (see README.md). helm/amortized-rhoai/install.sh installs this
+# release into the Hub's namespace after its read-only checks (RHOAI 3.6+, Hub 1.0.3+).
+evalhub:
+  # true: create a multi-tenant Hub (an EvalHub resource) in this namespace. false: reuse the
+  # Hub already here; this release then adds only the provider ConfigMap and the
+  # NetworkPolicy below.
+  create: true
+  # The EvalHub resource's name. Its Service is https://<name>.<namespace>.svc:8443.
+  name: evalhub
+  # The MLflow the Hub saves evaluations to: RHOAI's operator MLflow. install.sh passes the
+  # one it discovers. Used only with create=true.
+  mlflowTrackingUri: ""
+
+  # The Hub's own database. Used only with create=true.
+  database:
+    # true: a Postgres in this namespace, with a generated password kept in the Secret
+    # evalhub-db. false: set existingSecret.
+    bundled: true
+    # Runs under OpenShift's random UID; the cluster pull secret covers registry.redhat.io.
+    image: registry.redhat.io/rhel9/postgresql-15:latest
+    size: 10Gi
+    # An existing database: a Secret in this namespace with the key db-url
+    # (postgresql://user:password@host:5432/db?sslmode=...).
+    existingSecret: ""
+
+  # Amortized's task provider. The operator mounts every ConfigMap in the Hub's namespace
+  # labelled trustyai.opendatahub.io/evalhub-provider-type=tenant, so this adds no
+  # ConfigMap to RHOAI's namespace and doesn't change the Hub's spec.providers.
+  provider:
+    id: amortized
+    # ghcr.io/amortized-ai/evalhub-adapter@sha256:<digest>. A digest, never a tag: the
+    # server checks the image it runs against this pin. install.sh resolves :latest to its
+    # digest unless a release file sets this.
+    adapterImage: ""
+
+  # Amortized servers call the Hub API directly. RHOAI 3.6's own policy on the Hub admits
+  # only the router, the dashboard, the operator and evaluation jobs, so this adds a
+  # NetworkPolicy for Amortized server pods in tenant namespaces. NetworkPolicies add up:
+  # on an operator that puts no policy on the Hub (RHOAI 3.5), this one alone would block
+  # everything else, so turn it off there.
+  serverAccess:
+    enabled: true
+    podLabels:
+      app: amortized
+      component: server

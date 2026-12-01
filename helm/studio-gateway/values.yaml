@@ -65,6 +65,21 @@ morty:
 # One GPU per user by default (per-user ResourceQuota the provisioner applies).
 gpuPerUser: "1"
 
+# Eval Hub (optional). install.sh fills these when it installs or reuses a Hub; an empty url
+# keeps evaluations on the native engine. With a url, each NEW user gets a namespace labelled
+# as a Hub tenant, the Hub settings, and a MinIO of their own for the Hub's staging bucket.
+# Users provisioned before keep their settings until their stack is installed again.
+evalhub:
+  url: ""                                  # https://<hub>.<hub namespace>.svc:8443
+  name: evalhub                            # the EvalHub resource
+  namespace: ""                            # the Hub's namespace (required with url)
+  caConfigMap: openshift-service-ca.crt    # CA that signs the Hub's serving cert
+# Per-user MinIO, used only with evalhub.url. The core chart's default image is no longer
+# public, so pin one here.
+minio:
+  image: cgr.dev/chainguard/minio@sha256:e3f3dae77e33e315e56da348d614832c226cd3a8a9600e0b6eb65c083ec5f666
+  size: 20Gi
+
 # Optional passthroughs.
 teacherKeysDir: ""        # dir of provider-key files the gateway stamps into each user ns (SDG teacher)
 serverImageTag: ""        # override the core chart's server image tag

@@ -78,8 +78,8 @@ it standalone after `oc login`:
 
 It prints a per-resource pass/fail (a non-admin sees exactly which grant is missing and the
 `oc auth can-i` to reproduce it), honors the same knobs as `install.sh` (`OPENSHELL_NS`,
-`SKIP_OPENSHELL`, `DASHBOARD_NS`/`DASHBOARD_DEPLOY`, `MLFLOW_TRACKING_URI`), and exits
-non-zero if any required check fails — so it also works as a CI gate.
+`SKIP_OPENSHELL`, `DASHBOARD_NS`/`DASHBOARD_DEPLOY`, `MLFLOW_TRACKING_URI`, the `EVALHUB*`
+knobs below), and exits non-zero if any required check fails — so it also works as a CI gate.
 
 ## Install
 
@@ -89,14 +89,70 @@ non-zero if any required check fails — so it also works as a CI gate.
   --set studio-gateway.morty.googleCloudProject=<gcp-project>
 ```
 
-`install.sh` runs both releases (OpenShell into `openshell` with the SCC `--set …=null`
-flags, then this chart into the gateway namespace pointed at the OpenShell namespace).
+`install.sh` runs three releases: OpenShell into `openshell` with the SCC `--set …=null`
+flags, then the Eval Hub (below), then this chart into the gateway namespace pointed at the
+OpenShell namespace.
 It **auto-discovers the operator MLflow** (the `app=mlflow,component=mlflow` Service) and
 wires `mlflow.trackingUri`/`upstream` — override with `--set studio-gateway.mlflow.trackingUri=...`
 if your cluster differs; if none is found it warns (enterprise mode needs one).
 
 - OpenShell already installed? `SKIP_OPENSHELL=1 ./install.sh amortized-gateway …`
 - Different OpenShell namespace? `OPENSHELL_NS=my-openshell ./install.sh …`
+
+## Eval Hub
+
+Amortized can run evaluations on RHOAI's Eval Hub instead of its own engine.
+`install.sh` sets it up as step 2 with the [`evalhub-platform`](../evalhub-platform/README.md)
+chart and passes the Hub's address to the gateway. It needs **RHOAI 3.6 or newer** and
+**Hub 1.0.3 or newer**. RHOAI 3.6 ships Hub 1.0.3, and its TrustyAI operator sets up each
+user namespace for the Hub. Newer versions pass with a warning: they aren't tested.
+
+| `EVALHUB` | When the checks pass | When a check fails |
+|---|---|---|
+| `auto` (default) | install or reuse the Hub | print why, continue with Hub off |
+| `on` | install or reuse the Hub | abort (pre-flight fails) |
+| `off` | skip | skip |
+
+With Hub off, evaluations run on Amortized's native engine.
+
+| Check | Fails when |
+|---|---|
+| TrustyAI | no `evalhubs.trustyai.opendatahub.io` CRD |
+| RHOAI version | below 3.6 (DSCInitialization `status.release.version`) |
+| Hub version | below 1.0.3 (the Hub image's `org.opencontainers.image.version`; for RHOAI's own image, the version that RHOAI release ships) |
+| Which Hub | several multi-tenant Hubs and no `EVALHUB_NAMESPACE`; or `EVALHUB_NAMESPACE` asks for a second one |
+| Reused Hub | not `Ready` |
+| MLflow | no RHOAI MLflow found |
+| Task adapter | `:latest` can't be resolved to a digest and nothing pins one |
+| Database | `EVALHUB_DB_SECRET` is set but that Secret, with key `db-url`, isn't in the Hub namespace |
+| Privileges | can't create the chart's objects in the Hub namespace |
+
+Which Hub:
+
+- **Reuse.** The cluster's only multi-tenant `EvalHub` is reused. The release then adds two
+  objects to that Hub's namespace: Amortized's task provider (a ConfigMap) and a
+  NetworkPolicy that lets Amortized servers reach the Hub. It doesn't edit the Hub.
+- **Create.** With none, it creates `evalhub` in `amortized-evalhub`, with its own Postgres.
+  To use an existing database instead, create the namespace and a Secret there with the key
+  `db-url` (`postgresql://user:password@host:5432/db?sslmode=require`), then set
+  `EVALHUB_DB_SECRET` to its name.
+- `EVALHUB_NAMESPACE` / `EVALHUB_NAME` pick another Hub or place.
+
+Other knobs:
+
+| Knob | Default | Meaning |
+|---|---|---|
+| `EVALHUB_ADAPTER_IMAGE` | `ghcr.io/amortized-ai/evalhub-adapter:latest`, resolved to its digest | the task adapter; a release file pins it as `evalhub.provider.adapterImage` |
+| `EVALHUB_DB_SECRET` | unset (bundled Postgres) | a created Hub uses the database in this Secret; ignored when a Hub is reused |
+| `EVALHUB_WAIT` | `300` | seconds to wait for the Hub to be `Ready` |
+| `EVALHUB_ALLOW_RHOAI35` | unset | `1` accepts RHOAI 3.5.x once Hub 1.0.3 is in place; test clusters only, see [`hack/rhoai-3.5-hub-1.0.3`](../../hack/rhoai-3.5-hub-1.0.3/README.md) |
+
+`install.sh` never changes RHOAI's own Hub image.
+
+The gateway applies the Hub settings to users it provisions from then on. Each such user
+gets a namespace labelled as a Hub tenant, and their own MinIO for the Hub's staging bucket
+(`studio-gateway.minio.*`). Users whose stack was already running keep the native engine
+until their stack is installed again.
 
 ## The embedded-nav caveat (documented for users)
 
@@ -119,19 +175,22 @@ the enterprise MLflow** and other users' backends. It runs:
 1. `helm uninstall amortized-rhoai -n <gateway-ns>` — pre-delete hooks de-register the nav
    (dashboard reverts to the `federation-config` ConfigMap baseline; operator back to
    `Ready=True`) and delete the copied `openshell-client-tls` Secret.
-2. `openshell-platform/uninstall.sh <openshell-ns>` — the Sandbox CRs, the `openshell-platform`
+2. `helm uninstall evalhub-platform` — the Hub and its database if install created them, or
+   only Amortized's provider and NetworkPolicy on a reused Hub. The Hub namespace is deleted
+   only if install created it.
+3. `openshell-platform/uninstall.sh <openshell-ns>` — the Sandbox CRs, the `openshell-platform`
    release, the `sandboxes.agents.x-k8s.io` CRD, and ns `<openshell-ns>` + `agent-sandbox-system`.
    (Plain `helm uninstall` leaves the CRD + namespace behind — hence the script.)
-3. `oc delete ns <gateway-ns>` and every per-user `amz-<user>-<hash>` namespace (each holds
+4. `oc delete ns <gateway-ns>` and every per-user `amz-<user>-<hash>` namespace (each holds
    a core `amortized` release).
-4. Removes orphaned `studio-gateway` ClusterRoleBindings whose subject namespace is gone.
+5. Removes orphaned `studio-gateway` ClusterRoleBindings whose subject namespace is gone.
 
 Knobs: `OPENSHELL_NS=…` (default `openshell`); `SKIP_OPENSHELL=1` to leave the shared
 OpenShell platform in place.
 
 **Preserved (never touched):** the operator/enterprise MLflow, ns `amortized` /
-`amortized-jobs`, other users' `amortized-u-*` / `*-amortized` backends, and all
-`redhat-ods-*` resources.
+`amortized-jobs`, other users' `amortized-u-*` / `*-amortized` backends, all
+`redhat-ods-*` resources, and a Hub that install reused.
 
 ## Known gaps (scaffold TODOs)
 

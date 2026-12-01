@@ -27,7 +27,13 @@ studio-gateway:
 pluginFrontend:
   image:
     tag: sha-<plugin>                 # dashboard plugin (amortized-studio)
+evalhub:                              # read by install.sh for the evalhub-platform release
+  provider:
+    adapterImage: ghcr.io/amortized-ai/evalhub-adapter@sha256:<digest>   # Eval Hub task adapter
 ```
+
+A release that includes Eval Hub also says in its header what it was tested on (for example
+"RHOAI 3.6, Hub 1.0.3").
 
 Each amortized-CI image (server, jobs, studio-gateway) is pinned to the sha built from the release
 commit. Path-filtered CI means components can rebuild at different commits, so the shas may differ

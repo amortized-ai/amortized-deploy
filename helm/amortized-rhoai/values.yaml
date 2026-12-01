@@ -35,6 +35,12 @@ studio-gateway:
   morty:
     modelProvider: vertex          # vertex | openai | anthropic
     googleCloudProject: ""         # required for vertex
+  # Eval Hub: set by install.sh (EVALHUB=auto|on|off) when it installs or reuses a Hub; see
+  # helm/evalhub-platform. Empty url = native evaluation engine.
+  evalhub:
+    url: ""
+    name: evalhub
+    namespace: ""
   # The gateway proxies /federated -> the plugin frontend Service (deployed by the
   # pluginFrontend component below). Same-namespace short DNS name; keep in sync with
   # pluginFrontend.serviceName.

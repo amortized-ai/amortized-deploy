@@ -1,0 +1,110 @@
+{{- if and .Values.evalhub.create .Values.evalhub.database.bundled }}
+{{- /* Keep the password across upgrades: Postgres sets it only when it first creates the
+       data directory. */}}
+{{- $password := randAlphaNum 40 }}
+{{- $existing := lookup "v1" "Secret" .Release.Namespace "evalhub-db" }}
+{{- if and $existing $existing.data (hasKey $existing.data "password") }}
+{{- $password = index $existing.data "password" | b64dec }}
+{{- end }}
+{{- $host := printf "evalhub-postgres.%s.svc" .Release.Namespace }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: evalhub-db
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "evalhub-platform.labels" . | nindent 4 }}
+type: Opaque
+stringData:
+  password: {{ $password | quote }}
+  db-url: {{ printf "postgresql://evalhub:%s@%s:5432/evalhub?sslmode=disable" $password $host | quote }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: evalhub-postgres-data
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "evalhub-platform.labels" . | nindent 4 }}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: {{ .Values.evalhub.database.size }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: evalhub-postgres
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "evalhub-platform.labels" . | nindent 4 }}
+spec:
+  selector:
+    app: evalhub-postgres
+  ports:
+    - name: pg
+      port: 5432
+      targetPort: 5432
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: evalhub-postgres
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "evalhub-platform.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: evalhub-postgres
+  template:
+    metadata:
+      labels:
+        app: evalhub-postgres
+      annotations:
+        # Restart when the password changes (it doesn't after the first install).
+        checksum/password: {{ $password | sha256sum | trunc 16 }}
+    spec:
+      containers:
+        - name: postgres
+          image: {{ .Values.evalhub.database.image }}
+          env:
+            - name: POSTGRESQL_DATABASE
+              value: evalhub
+            - name: POSTGRESQL_USER
+              value: evalhub
+            - name: POSTGRESQL_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: evalhub-db
+                  key: password
+          ports:
+            - containerPort: 5432
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/pgsql/data
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          readinessProbe:
+            exec:
+              command: [pg_isready, -h, 127.0.0.1, -U, evalhub, -d, evalhub]
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: evalhub-postgres-data
+{{- end }}

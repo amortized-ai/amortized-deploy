@@ -11,7 +11,7 @@ leaves out two things Hub 1.0.3 needs in each tenant namespace.
 |---|---|
 | `override` | Sets `RELATED_IMAGE_ODH_EVAL_HUB_IMAGE` in the `rhods-operator` Subscription to the Hub 1.0.3 image, keeping its other variables, and makes every `EvalHub` reconcile. |
 | `tenants` | In every namespace labelled `evalhub.trustyai.opendatahub.io/tenant`: a Role and RoleBinding `evalhub-1-0-3` that give the Hub's ServiceAccount `networkpolicies` and `jobs get/patch`, and the ConfigMap `<hub>-mlflow-ca-bundle` from the service CA. Re-run it after new users are provisioned. |
-| `undo` | Removes the Subscription variable and everything `tenants` created. |
+| `undo` | Removes everything `tenants` created, and the Subscription variable if `override` set it. A variable set by hand stays; `undo` prints the command to remove it. |
 
 Every command refuses unless the cluster runs RHOAI 3.5.x (`undo` runs anywhere), and
 takes `--dry-run` to print the changes instead.

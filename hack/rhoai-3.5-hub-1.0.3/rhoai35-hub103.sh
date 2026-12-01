@@ -154,9 +154,14 @@ YAML
 }
 
 undo() {
-  local idx
+  local idx ours
   idx="$(env_index)"
-  if [ -n "$idx" ]; then
+  ours="$(oc -n "$SUB_NS" get subscription "$SUB" -o jsonpath="{.metadata.annotations.${ANNOTATION//./\\.}}")"
+  if [ -n "$idx" ] && [ -z "$ours" ]; then
+    # Someone set it by hand; leave it to them.
+    echo ">> $ENV_NAME on the Subscription wasn't set by this script (no $ANNOTATION annotation); leaving it"
+    echo "   to remove it: oc -n $SUB_NS patch subscription $SUB --type json -p '[{\"op\":\"remove\",\"path\":\"/spec/config/env/$idx\"}]'"
+  elif [ -n "$idx" ]; then
     run oc -n "$SUB_NS" patch subscription "$SUB" --type json -p "[{\"op\":\"remove\",\"path\":\"/spec/config/env/$idx\"}]"
     run oc -n "$SUB_NS" annotate subscription "$SUB" "$ANNOTATION-"
     reconcile_hubs

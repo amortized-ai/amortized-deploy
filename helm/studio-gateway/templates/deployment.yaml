@@ -124,6 +124,20 @@ spec:
             - name: PLUGIN_UPSTREAM
               value: {{ . | quote }}
             {{- end }}
+            {{- if .Values.evalhub.url }}
+            - name: EVALHUB_URL
+              value: {{ .Values.evalhub.url | quote }}
+            - name: EVALHUB_NAME
+              value: {{ .Values.evalhub.name | quote }}
+            - name: EVALHUB_NAMESPACE
+              value: {{ required "studio-gateway evalhub.namespace is required with evalhub.url" .Values.evalhub.namespace | quote }}
+            - name: EVALHUB_CA_CONFIGMAP
+              value: {{ .Values.evalhub.caConfigMap | quote }}
+            - name: MINIO_IMAGE
+              value: {{ .Values.minio.image | quote }}
+            - name: MINIO_SIZE
+              value: {{ .Values.minio.size | quote }}
+            {{- end }}
           volumeMounts:
             - name: openshell-mtls
               mountPath: {{ .Values.openshell.mtlsDir | quote }}

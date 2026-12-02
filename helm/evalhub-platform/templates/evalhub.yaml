@@ -1,0 +1,26 @@
+{{- if .Values.evalhub.create }}
+apiVersion: trustyai.opendatahub.io/v1
+kind: EvalHub
+metadata:
+  name: {{ .Values.evalhub.name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "evalhub-platform.labels" . | nindent 4 }}
+spec:
+  # Serves every namespace labelled evalhub.trustyai.opendatahub.io/tenant (studio-gateway
+  # labels each user namespace). The operator sets up each tenant: the job ServiceAccount,
+  # its RBAC and the MLflow CA bundle.
+  tenancy: multi
+  replicas: 1
+  database:
+    type: postgresql
+    secret: {{ include "evalhub-platform.dbSecret" . }}
+  # providers and collections stay at the CRD defaults (RHOAI's built-in ones). An empty list
+  # doesn't stick: the operator's update drops it, the default comes back, and the next
+  # `helm upgrade` conflicts on the field. install.sh appends Amortized's provider to
+  # spec.providers (see provider.yaml). The operator sets MLflow's workspace, token and CA;
+  # only the URL is ours.
+  env:
+    - name: MLFLOW_TRACKING_URI
+      value: {{ required "evalhub.mlflowTrackingUri is required: the Hub saves evaluations to RHOAI's MLflow" .Values.evalhub.mlflowTrackingUri | quote }}
+{{- end }}

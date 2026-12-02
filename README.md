@@ -22,7 +22,8 @@ cd amortized-deploy/helm/amortized-rhoai
 ./install.sh amortized-gateway
 ```
 
-`install.sh` runs a read-only pre-flight gate, installs the OpenShell platform, then the
+`install.sh` runs a read-only pre-flight gate, installs the OpenShell platform, sets up
+RHOAI's Eval Hub when the cluster supports it (RHOAI 3.6+; `EVALHUB=auto|on|off`), then the
 Amortized RHOAI tier into the namespace you pass (default `amortized-gateway`). It
 auto-discovers the RHOAI operator MLflow. See
 [`helm/amortized-rhoai/README.md`](helm/amortized-rhoai/README.md) for prerequisites, the
@@ -67,6 +68,8 @@ Available pinned releases live in
 | [`helm/amortized-rhoai`](helm/amortized-rhoai/README.md) | Umbrella: the RHOAI tier — `studio-gateway` subchart + dashboard nav registration + OpenShell mTLS cert copy. Start here (`install.sh`). |
 | [`helm/studio-gateway`](helm/studio-gateway/README.md) | The shared-tier gateway: oauth-proxy + embedded Studio + the per-user provisioner. |
 | [`helm/openshell-platform`](helm/openshell-platform/README.md) | Cluster prerequisite: the agent-sandbox controller + OpenShell gateway + privileged SCC for sandboxed Morty. |
+| [`helm/evalhub-platform`](helm/evalhub-platform/README.md) | Eval Hub for Amortized (RHOAI 3.6+): a multi-tenant Hub with its own Postgres, or an existing Hub reused, plus Amortized's task provider. |
+| [`hack/rhoai-3.5-hub-1.0.3`](hack/rhoai-3.5-hub-1.0.3/README.md) | Test clusters only: Hub 1.0.3 on RHOAI 3.5.x. Not supported. |
 
 ## Uninstall
 

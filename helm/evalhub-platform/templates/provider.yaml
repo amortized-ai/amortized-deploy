@@ -1,0 +1,36 @@
+{{- $id := .Values.evalhub.provider.id }}
+{{- $image := required "evalhub.provider.adapterImage is required: ghcr.io/amortized-ai/evalhub-adapter@sha256:<digest>" .Values.evalhub.provider.adapterImage }}
+{{- if not (regexMatch "@sha256:[a-f0-9]{64}$" $image) }}
+{{- fail "evalhub.provider.adapterImage must be pinned by digest (...@sha256:<64 hex>), not a tag" }}
+{{- end }}
+{{- $ns := required "evalhub.provider.namespace is required: RHOAI's applications namespace (DSCInitialization spec.applicationsNamespace)" .Values.evalhub.provider.namespace }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  # A system provider: the operator copies it into each Hub that lists the ID in
+  # spec.providers. Hub 1.0.3 loads only top-level provider files, and the operator mounts
+  # tenant ConfigMaps in providers/tenant/, so a tenant ConfigMap is never loaded.
+  name: {{ printf "%s-evalhub-provider" $id }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "evalhub-platform.labels" . | nindent 4 }}
+    trustyai.opendatahub.io/evalhub-provider-type: system
+    trustyai.opendatahub.io/evalhub-provider-name: {{ $id }}
+data:
+  {{ $id }}.yaml: |
+    id: {{ $id }}
+    name: Amortized task evaluation v1
+    description: Versioned deterministic, rubric and anchor/query task scoring
+    runtime:
+      k8s:
+        image: {{ $image | quote }}
+        image_pull_policy: if_not_present
+        entrypoint: [python, -m, amortized.evaluation.adapter]
+        cpu_request: 1000m
+        cpu_limit: 4000m
+        memory_request: 2Gi
+        memory_limit: 8Gi
+    benchmarks:
+      - id: task
+        name: User-approved task recipe
+        description: Dataset snapshot, scorer versions and optional approved-rubric judge

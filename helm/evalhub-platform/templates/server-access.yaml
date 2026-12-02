@@ -1,0 +1,30 @@
+{{- if .Values.evalhub.serverAccess.enabled }}
+# Lets Amortized servers in tenant namespaces reach the Hub API (kube-rbac-proxy, which
+# still checks each caller's token). Adds to the operator's own policy on the Hub.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ printf "%s-amortized-server" .Values.evalhub.name | trunc 63 | trimSuffix "-" }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "evalhub-platform.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app: eval-hub
+      component: api
+      instance: {{ .Values.evalhub.name }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchExpressions:
+              - key: evalhub.trustyai.opendatahub.io/tenant
+                operator: Exists
+          podSelector:
+            matchLabels:
+              {{- toYaml .Values.evalhub.serverAccess.podLabels | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 8443
+{{- end }}

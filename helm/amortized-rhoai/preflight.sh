@@ -15,6 +15,10 @@
 #                      --set studio-gateway.mlflow.trackingUri to install.sh).
 #   DASHBOARD_NS / DASHBOARD_DEPLOY   override the dashboard target (ODH: opendatahub /
 #                      odh-dashboard). Defaults: redhat-ods-applications / rhods-dashboard.
+#   EVALHUB=auto|on|off   Eval Hub checks (evalhub-lib.sh). With on, a failed check fails the
+#                      run; with auto, it is a warning (install continues with Hub off).
+#   EVALHUB_NAMESPACE / EVALHUB_NAME / EVALHUB_ADAPTER_IMAGE / EVALHUB_DB_SECRET /
+#   EVALHUB_ALLOW_RHOAI35  as install.sh.
 #
 # Exit 0 if every REQUIRED check passes, 1 if any required check fails. Warnings never
 # fail the run (they flag things whose real test happens in-cluster). Safe as a CI gate.
@@ -120,6 +124,30 @@ else
   if   [ "$n" -eq 1 ]; then ok  "operator MLflow discovered: $mls"
   elif [ "$n" -eq 0 ]; then bad "no MLflow Service (app=mlflow,component=mlflow) — pass --set studio-gateway.mlflow.trackingUri=... or install where RHOAI MLflow lives"
   else                      note "$n MLflow Services match; install.sh uses the first:"$'\n'"$(printf '%s' "$mls" | sed 's/^/         /')"
+  fi
+fi
+
+sec "Eval Hub (EVALHUB=${EVALHUB:-auto}; needs RHOAI 3.6+ and Hub 1.0.3+)"
+if [ "${EVALHUB:-auto}" = off ]; then
+  info "EVALHUB=off — skipped; evaluations use the native engine"
+else
+  # shellcheck source=evalhub-lib.sh
+  . "$(dirname "$0")/evalhub-lib.sh"
+  EH_MLFLOW="${MLFLOW_TRACKING_URI:-}"
+  if [ -z "$EH_MLFLOW" ]; then
+    read -r MNS MNAME MPORT <<< "$(oc get svc -A -l app=mlflow,component=mlflow \
+      -o jsonpath='{.items[0].metadata.namespace} {.items[0].metadata.name} {.items[0].spec.ports[0].port}' 2>/dev/null || true)"
+    if [ -n "${MNAME:-}" ]; then EH_MLFLOW="https://$MNAME.$MNS.svc:$MPORT/mlflow"; fi
+  fi
+  evalhub_check
+  if [ -n "$EH_INFO" ]; then while IFS= read -r l; do info "$l"; done <<< "$EH_INFO"; fi
+  if [ -n "$EH_WARNINGS" ]; then while IFS= read -r l; do note "$l"; done <<< "$EH_WARNINGS"; fi
+  if [ "$EH_OK" = 1 ]; then
+    ok "Eval Hub usable: $EH_MODE $EH_NS/$EH_NAME"
+  elif [ "${EVALHUB:-auto}" = on ]; then
+    bad "Eval Hub (EVALHUB=on): $EH_WHY"
+  else
+    note "Eval Hub will be OFF (install continues; EVALHUB=on makes this fail): $EH_WHY"
   fi
 fi
 

@@ -124,7 +124,7 @@ With Hub off, evaluations run on Amortized's native engine.
 | Reused Hub | not `Ready` |
 | MLflow | no RHOAI MLflow found |
 | Task adapter | `:latest` can't be resolved to a digest and nothing pins one |
-| Database | `EVALHUB_DB_SECRET` is set but that Secret, with key `db-url`, isn't in the Hub namespace |
+| Database | the database Secret (`EVALHUB_DB_SECRET`, or the one the Hub already uses), with key `db-url`, isn't in the Hub namespace |
 | Privileges | can't create the chart's objects in the Hub namespace |
 
 Which Hub:
@@ -145,7 +145,7 @@ Other knobs:
 | Knob | Default | Meaning |
 |---|---|---|
 | `EVALHUB_ADAPTER_IMAGE` | `ghcr.io/amortized-ai/evalhub-adapter:latest`, resolved to its digest | the task adapter; a release file pins it as `evalhub.provider.adapterImage` |
-| `EVALHUB_DB_SECRET` | unset (bundled Postgres) | a created Hub uses the database in this Secret; ignored when a Hub is reused |
+| `EVALHUB_DB_SECRET` | unset (bundled Postgres; on a re-run, the database the Hub already uses) | a created Hub uses the database in this Secret; ignored when a Hub is reused |
 | `EVALHUB_WAIT` | `300` | seconds to wait for the Hub to be `Ready` |
 | `EVALHUB_ALLOW_RHOAI35` | unset | `1` accepts RHOAI 3.5.x once Hub 1.0.3 is in place; test clusters only, see [`hack/rhoai-3.5-hub-1.0.3`](../../hack/rhoai-3.5-hub-1.0.3/README.md) |
 

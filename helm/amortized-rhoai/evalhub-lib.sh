@@ -8,7 +8,8 @@
 #   EVALHUB_ADAPTER_IMAGE              the task adapter (default: :latest, resolved to a digest)
 #   EVALHUB_DB_SECRET                  when creating a Hub: use an existing database instead of
 #                                      a bundled Postgres; a Secret in the Hub namespace with
-#                                      the key db-url
+#                                      the key db-url. Unset on a re-run: the Hub keeps the
+#                                      database it already uses
 #   EVALHUB_ALLOW_RHOAI35=1            accept RHOAI 3.5.x once a Hub 1.0.3 image override is in
 #                                      place (test clusters only; hack/rhoai-3.5-hub-1.0.3)
 #   EH_MLFLOW                          the MLflow tracking URI install.sh will use
@@ -143,15 +144,27 @@ evalhub_check() {
       return
     fi
     case "$EH_NS" in amz-*) eh_fail "namespace $EH_NS is a user namespace; put the Hub in its own"; return;; esac
-    if [ -n "${EVALHUB_DB_SECRET:-}" ]; then
+    # On a re-run, keep the database the Hub already uses. Helm drops the previous run's
+    # values, so without this a Hub first installed with EVALHUB_DB_SECRET would move to a new,
+    # empty bundled Postgres.
+    local db="${EVALHUB_DB_SECRET:-}" cur
+    cur="$(oc get evalhub "$EH_NAME" -n "$EH_NS" -o jsonpath='{.spec.database.secret}' 2>/dev/null || true)"
+    if [ "$cur" = evalhub-db ] && [ -n "$db" ]; then
+      eh_warn "EVALHUB_DB_SECRET=$db moves the Hub off its bundled Postgres; Helm then deletes that Postgres and its volume"
+    elif [ -n "$cur" ] && [ -z "$db" ]; then
+      db="$cur"
+    elif [ -n "$cur" ] && [ "$db" != "$cur" ]; then
+      eh_warn "EVALHUB_DB_SECRET=$db moves the Hub from the database in Secret $cur to another one"
+    fi
+    if [ -n "$db" ] && [ "$db" != evalhub-db ]; then
       # Checks the key is there without printing it.
       local has
-      has="$(oc get secret "$EVALHUB_DB_SECRET" -n "$EH_NS" -o go-template='{{with .data}}{{if index . "db-url"}}yes{{end}}{{end}}' 2>/dev/null || true)"
+      has="$(oc get secret "$db" -n "$EH_NS" -o go-template='{{with .data}}{{if index . "db-url"}}yes{{end}}{{end}}' 2>/dev/null || true)"
       if [ "$has" != yes ]; then
-        eh_fail "EVALHUB_DB_SECRET: no Secret $EVALHUB_DB_SECRET with key db-url in $EH_NS (create the namespace and the Secret first)"
+        eh_fail "database: no Secret $db with key db-url in $EH_NS (create the namespace and the Secret first)"
         return
       fi
-      EH_DB_SECRET="$EVALHUB_DB_SECRET"
+      EH_DB_SECRET="$db"
       eh_info "database: existing, Secret $EH_DB_SECRET"
     else
       eh_info "database: bundled Postgres"

@@ -58,7 +58,7 @@ provider's ID to the Hub's `spec.providers`.
 | `evalhub.name` | `evalhub` | the `EvalHub` name; its Service is `https://<name>.<namespace>.svc:8443` |
 | `evalhub.mlflowTrackingUri` | | RHOAI's MLflow (required with `create`) |
 | `evalhub.database.bundled` | `true` | Postgres in this namespace |
-| `evalhub.database.image` | `registry.redhat.io/rhel9/postgresql-15:latest` | runs under OpenShift's random UID |
+| `evalhub.database.image` | `registry.redhat.io/rhel9/postgresql-15@sha256:9637dd2e…` (tag `9.9-1796084750`) | pinned by digest; runs under OpenShift's random UID |
 | `evalhub.database.size` | `10Gi` | |
 | `evalhub.database.existingSecret` | | with `bundled: false`: a Secret here with key `db-url` |
 | `evalhub.provider.id` | `amortized` | the provider ID the server submits to |

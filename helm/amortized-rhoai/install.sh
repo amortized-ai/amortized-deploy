@@ -26,8 +26,8 @@
 # ghcr.io/amortized-ai/evalhub-adapter:latest resolved to a digest, unless a -f release file
 # pins evalhub.provider.adapterImage or EVALHUB_ADAPTER_IMAGE is set. A created Hub gets a
 # bundled Postgres; EVALHUB_DB_SECRET names a Secret (key db-url) in the Hub namespace to use an
-# existing database instead. EVALHUB_WAIT (seconds, default 300) bounds the wait for the Hub to
-# be Ready. Install never changes RHOAI's own Hub image.
+# existing database instead; a re-run keeps the database the Hub already uses. EVALHUB_WAIT
+# (seconds, default 300) bounds the wait for the Hub to be Ready. Install never changes RHOAI's own Hub image.
 #
 # A read-only pre-flight gate (preflight.sh, same directory) runs FIRST and aborts if a
 # required privilege/prerequisite is missing, so a bad env never half-applies. Bypass with

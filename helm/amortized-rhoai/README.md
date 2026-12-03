@@ -124,27 +124,35 @@ With Hub off, evaluations run on Amortized's native engine.
 | Reused Hub | not `Ready` |
 | MLflow | no RHOAI MLflow found |
 | Task adapter | `:latest` can't be resolved to a digest and nothing pins one |
+| Providers | the amortized chart the gateway installs predates Eval Hub, or can't be rendered (not published, no registry access) |
 | Database | the database Secret (`EVALHUB_DB_SECRET`, or the one the Hub already uses), with key `db-url`, isn't in the Hub namespace |
-| Privileges | can't create the chart's objects in the Hub namespace |
+| Privileges | can't create the chart's objects in the Hub namespace, or create and patch ConfigMaps in RHOAI's applications namespace |
 
 Which Hub:
 
 - **Reuse.** The cluster's only multi-tenant `EvalHub` is reused (one that install created
-  stays managed as created). The release adds Amortized's task provider (a ConfigMap in
-  RHOAI's applications namespace) and a NetworkPolicy that lets Amortized servers reach the
-  Hub. `install.sh` also adds `amortized` to the Hub's `spec.providers`, which restarts the
-  Hub; `uninstall.sh` takes it out again.
+  stays managed as created). The release adds a NetworkPolicy that lets Amortized servers
+  reach the Hub.
 - **Create.** With none, it creates `evalhub` in `amortized-evalhub`, with its own Postgres.
   To use an existing database instead, create the namespace and a Secret there with the key
   `db-url` (`postgresql://user:password@host:5432/db?sslmode=require`), then set
   `EVALHUB_DB_SECRET` to its name.
 - `EVALHUB_NAMESPACE` / `EVALHUB_NAME` pick another Hub or place.
 
+Either way, Amortized's providers come from the amortized chart the gateway installs per user
+(`studio-gateway.chart`, so a release file's `chart.version` pins them too): the task
+provider, and the lm-eval and LightEval benchmark providers in charts that have them.
+`install.sh` renders them, applies them as system ConfigMaps in RHOAI's applications
+namespace, and adds their IDs to the Hub's `spec.providers`, which restarts the Hub.
+`uninstall.sh` takes the IDs out and deletes the ConfigMaps.
+
 Other knobs:
 
 | Knob | Default | Meaning |
 |---|---|---|
 | `EVALHUB_ADAPTER_IMAGE` | `ghcr.io/amortized-ai/evalhub-adapter:latest`, resolved to its digest | the task adapter; a release file pins it as `evalhub.provider.adapterImage` |
+| `EVALHUB_CHART` | the gateway's `chart.oci` | where Amortized's providers are rendered from: an OCI chart, or a local chart directory (e.g. `deploy/helm/amortized` in an amortized checkout) |
+| `EVALHUB_CHART_VERSION` | the gateway's `chart.version` (empty: the newest) | its version; ignored for a local directory |
 | `EVALHUB_DB_SECRET` | unset (bundled Postgres; on a re-run, the database the Hub already uses) | a created Hub uses the database in this Secret; ignored when a Hub is reused |
 | `EVALHUB_WAIT` | `300` | seconds to wait for the Hub to be `Ready` |
 | `EVALHUB_ALLOW_RHOAI35` | unset | `1` accepts RHOAI 3.5.x once Hub 1.0.3 is in place; test clusters only, see [`hack/rhoai-3.5-hub-1.0.3`](../../hack/rhoai-3.5-hub-1.0.3/README.md) |
@@ -177,9 +185,10 @@ the enterprise MLflow** and other users' backends. It runs:
 1. `helm uninstall amortized-rhoai -n <gateway-ns>` — pre-delete hooks de-register the nav
    (dashboard reverts to the `federation-config` ConfigMap baseline; operator back to
    `Ready=True`) and delete the copied `openshell-client-tls` Secret.
-2. `helm uninstall evalhub-platform` — the Hub and its database if install created them, or
-   only Amortized's provider (its ConfigMap and its `spec.providers` entry) and NetworkPolicy
-   on a reused Hub. The Hub namespace is deleted only if install created it.
+2. Amortized's providers: the `spec.providers` entries install added, then their ConfigMaps
+   in RHOAI's applications namespace. Then `helm uninstall evalhub-platform` — the Hub and its
+   database if install created them, or only the NetworkPolicy on a reused Hub. The Hub
+   namespace is deleted only if install created it.
 3. `openshell-platform/uninstall.sh <openshell-ns>` — the Sandbox CRs, the `openshell-platform`
    release, the `sandboxes.agents.x-k8s.io` CRD, and ns `<openshell-ns>` + `agent-sandbox-system`.
    (Plain `helm uninstall` leaves the CRD + namespace behind — hence the script.)

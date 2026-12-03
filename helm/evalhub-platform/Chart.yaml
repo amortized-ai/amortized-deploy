@@ -2,11 +2,11 @@ apiVersion: v2
 name: evalhub-platform
 description: >-
   Eval Hub for Amortized on RHOAI 3.6, as one Helm release in the Hub's namespace: a
-  multi-tenant EvalHub (run by RHOAI's TrustyAI operator) with its own Postgres, the
-  Amortized task provider, and network access from Amortized servers. With
-  evalhub.create=false it reuses an existing Hub and adds only the provider and the
-  network access.
+  multi-tenant EvalHub (run by RHOAI's TrustyAI operator) with its own Postgres, and
+  network access from Amortized servers. With evalhub.create=false it reuses an existing
+  Hub and adds only the network access. Amortized's providers come from the amortized
+  chart, not from this one.
 type: application
-version: 0.1.0
+version: 0.2.0
 # The Eval Hub release this chart is tested with (RHOAI 3.6 ships it).
 appVersion: "1.0.3"

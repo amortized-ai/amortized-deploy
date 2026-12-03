@@ -7,10 +7,10 @@
 #   1. the amortized-rhoai umbrella release (its pre-delete hooks de-register the dashboard
 #      nav — reverting to the federation-config ConfigMap baseline, operator back to Ready —
 #      and delete the copied openshell-client-tls Secret);
-#   2. the evalhub-platform release: the Hub and its database when install created them, or
-#      only Amortized's provider (its ConfigMap and its spec.providers entry) and network
-#      policy on a reused Hub; plus the Hub namespace
-#      when install created it (label amortized.ai/created-by=amortized-deploy);
+#   2. Amortized's providers (the ConfigMaps install applied in RHOAI's applications namespace
+#      and the spec.providers entries it added), then the evalhub-platform release: the Hub and
+#      its database when install created them, or only network policy on a reused Hub; plus
+#      the Hub namespace when install created it (label amortized.ai/created-by=amortized-deploy);
 #   3. the openshell-platform release + the sandboxes CRD + ns openshell/agent-sandbox-system
 #      (via that chart's uninstall.sh, since plain `helm uninstall` leaves the CRD + ns);
 #   4. the gateway namespace + every per-user amz-<user>-<hash> namespace (each holds a core
@@ -33,20 +33,29 @@ HELM_DIR="$(cd "$CHART_DIR/.." && pwd)"   # the helm/ dir holding the sibling ch
 echo ">> [1/5] uninstall the amortized-rhoai umbrella (ns '$GATEWAY_NS')"
 helm uninstall amortized-rhoai -n "$GATEWAY_NS" 2>/dev/null || echo "   (release not found — skipping)"
 
-echo ">> [2/5] uninstall evalhub-platform (the Hub install created, or Amortized's provider on a reused one)"
+echo ">> [2/5] Amortized's providers, then evalhub-platform (the Hub install created, or network access on a reused one)"
 hub_ns="$(helm list -A --filter '^evalhub-platform$' --no-headers 2>/dev/null | awk 'NR == 1 { print $2 }')"
 if [ -n "$hub_ns" ]; then
-  # install.sh listed Amortized's provider on the Hub; take it out first, or the operator
-  # can't reconcile the Hub once the provider ConfigMap is gone.
+  # install.sh listed Amortized's providers on the Hub; take them out first, or the operator
+  # can't reconcile the Hub once their ConfigMaps are gone. (amortized.ai/added-provider and
+  # provider-image: the single-provider annotations of earlier installs, whose ConfigMap the
+  # release itself removes.)
   for hub in $(oc get evalhub -n "$hub_ns" -o name 2>/dev/null); do
-    added="$(oc get "$hub" -n "$hub_ns" -o jsonpath='{.metadata.annotations.amortized\.ai/added-provider}' 2>/dev/null)"
-    if [ -n "$added" ]; then
-      idx="$(oc get "$hub" -n "$hub_ns" -o jsonpath='{range .spec.providers[*]}{@}{"\n"}{end}' 2>/dev/null | awk -v p="$added" '$0 == p { print NR - 1; exit }')"
+    added="$(oc get "$hub" -n "$hub_ns" -o jsonpath='{.metadata.annotations.amortized\.ai/added-providers},{.metadata.annotations.amortized\.ai/added-provider}' 2>/dev/null)"
+    for id in $(printf '%s' "$added" | tr ',' ' '); do
+      idx="$(oc get "$hub" -n "$hub_ns" -o jsonpath='{range .spec.providers[*]}{@}{"\n"}{end}' 2>/dev/null | awk -v p="$id" '$0 == p { print NR - 1; exit }')"
       if [ -n "$idx" ]; then
-        oc patch "$hub" -n "$hub_ns" --type json -p "[{\"op\":\"remove\",\"path\":\"/spec/providers/$idx\"}]" || echo "   (couldn't take $added out of $hub — continuing)"
+        oc patch "$hub" -n "$hub_ns" --type json -p "[{\"op\":\"remove\",\"path\":\"/spec/providers/$idx\"}]" || echo "   (couldn't take $id out of $hub — continuing)"
       fi
+    done
+    cms="$(oc get "$hub" -n "$hub_ns" -o jsonpath='{.metadata.annotations.amortized\.ai/providers}' 2>/dev/null)"
+    if [ -n "$cms" ]; then
+      for cm in $(printf '%s' "${cms#*:}" | tr ',' ' '); do
+        oc delete configmap "$cm" -n "${cms%%:*}" --ignore-not-found || echo "   (couldn't delete ConfigMap ${cms%%:*}/$cm — continuing)"
+      done
     fi
-    oc annotate "$hub" -n "$hub_ns" amortized.ai/added-provider- amortized.ai/provider-image- >/dev/null 2>&1 || true
+    oc annotate "$hub" -n "$hub_ns" amortized.ai/added-providers- amortized.ai/providers- amortized.ai/providers-hash- \
+      amortized.ai/added-provider- amortized.ai/provider-image- >/dev/null 2>&1 || true
   done
   # --wait: the EvalHub's finalizer lets the operator clean up its tenant namespaces first.
   helm uninstall evalhub-platform -n "$hub_ns" --wait --timeout 5m || echo "   (uninstall failed — continuing)"

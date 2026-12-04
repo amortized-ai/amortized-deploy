@@ -1,11 +1,18 @@
-# Eval Hub checks shared by preflight.sh and install.sh. READ-ONLY: `oc get`, `oc auth can-i`
-# and `oc image info` only. Source this file, then call evalhub_check.
+# Eval Hub checks shared by preflight.sh and install.sh. READ-ONLY: `oc get`, `oc auth can-i`,
+# `oc image info` and `helm template` (renders locally) only. Source this file, then call
+# evalhub_check.
 #
 # Inputs (environment):
 #   EVALHUB_NAMESPACE / EVALHUB_NAME   pick the Hub to reuse, or where to create one
 #                                      (defaults: reuse the cluster's only multi-tenant Hub,
 #                                      else create evalhub in amortized-evalhub)
 #   EVALHUB_ADAPTER_IMAGE              the task adapter (default: :latest, resolved to a digest)
+#   EVALHUB_CHART                      the amortized chart Amortized's providers are rendered
+#                                      from: an OCI reference or a local chart directory
+#                                      (default: the published chart; install.sh passes the one
+#                                      the gateway installs per user)
+#   EVALHUB_CHART_VERSION              its version (empty: the newest published, as the gateway
+#                                      does; ignored for a local directory)
 #   EVALHUB_DB_SECRET                  when creating a Hub: use an existing database instead of
 #                                      a bundled Postgres; a Secret in the Hub namespace with
 #                                      the key db-url. Unset on a re-run: the Hub keeps the
@@ -20,7 +27,10 @@
 #   EH_INFO         what was found, one per line
 #   EH_MODE         create | reuse
 #   EH_NS EH_NAME EH_URL EH_ADAPTER
-#   EH_APPNS        RHOAI's applications namespace, where the provider ConfigMap goes
+#   EH_APPNS        RHOAI's applications namespace, where the provider ConfigMaps go
+#   EH_PROVIDERS_YAML   Amortized's provider ConfigMaps, rendered (all in EH_APPNS)
+#   EH_PROVIDER_IDS     their provider IDs, space-separated
+#   EH_PROVIDER_CMS     their ConfigMap names, space-separated
 #   EH_DB_SECRET    the existing-database Secret (create only), or empty for bundled Postgres
 #   EH_RHOAI EH_HUB EH_RHOAI35      versions found; EH_RHOAI35=1 when running on 3.5.x
 
@@ -30,6 +40,7 @@ EH_TESTED_RHOAI=3.6
 EH_MIN_HUB=1.0.3
 EH_TESTED_HUB=1.0.3
 EH_ADAPTER_REPO=ghcr.io/amortized-ai/evalhub-adapter
+EH_CHART_OCI=oci://ghcr.io/amortized-ai/charts/amortized
 
 # eh_ver_cmp A B -> prints -1, 0 or 1 (numeric, dot-separated; a leading "v" is ignored).
 eh_ver_cmp() {
@@ -68,6 +79,7 @@ eh_info() { EH_INFO="${EH_INFO:+$EH_INFO
 evalhub_check() {
   EH_OK=1; EH_WHY=""; EH_WARNINGS=""; EH_INFO=""; EH_MODE=""; EH_NS=""; EH_NAME=""
   EH_URL=""; EH_ADAPTER=""; EH_DB_SECRET=""; EH_RHOAI=""; EH_HUB=""; EH_RHOAI35=0; EH_APPNS=""
+  EH_PROVIDERS_YAML=""; EH_PROVIDER_IDS=""; EH_PROVIDER_CMS=""
 
   # 1. The operator: the EvalHub CRD comes with RHOAI's TrustyAI component.
   if ! oc get crd evalhubs.trustyai.opendatahub.io >/dev/null 2>&1; then
@@ -248,12 +260,58 @@ evalhub_check() {
   esac
   eh_info "task adapter $EH_ADAPTER"
 
-  # 7. Privileges: the chart's objects, the provider ConfigMap, the Hub's spec.providers.
+  # 7. Amortized's providers, rendered from the amortized chart the gateway installs per user,
+  #    so the Hub runs the adapter images that chart's benchmark contract describes.
+  local chart="${EVALHUB_CHART:-$EH_CHART_OCI}" ver="${EVALHUB_CHART_VERSION:-}" err
+  local -a verarg=()
+  if [ -d "$chart" ]; then ver=""; elif [ -n "$ver" ]; then verarg=(--version "$ver"); fi
+  err="$(mktemp)"
+  if ! EH_PROVIDERS_YAML="$(helm template amortized-providers "$chart" ${verarg[@]+"${verarg[@]}"} \
+      --show-only templates/evalhub.yaml \
+      --set evalhub.operator.createProviders=true \
+      --set-string "evalhub.operator.namespaceForProviders=$EH_APPNS" \
+      --set-string "evalhub.operator.taskAdapterImage=$EH_ADAPTER" 2>"$err")"; then
+    if grep -q 'could not find template templates/evalhub.yaml' "$err"; then
+      eh_fail "the amortized chart $chart${ver:+ $ver} has no Eval Hub providers (it predates Eval Hub)"
+    else
+      eh_fail "can't render Amortized's providers from $chart${ver:+ $ver}: $(grep -m1 '^Error' "$err" || tail -1 "$err")"
+    fi
+    rm -f "$err"
+    return
+  fi
+  rm -f "$err"
+  # Rendering an OCI chart prints "Pulled: …" and "Digest: …" on stdout before the YAML.
+  EH_PROVIDERS_YAML="$(printf '%s\n' "$EH_PROVIDERS_YAML" | sed -n '/^---/,$p')"
+  # Install applies this as is in RHOAI's applications namespace, so it must hold provider
+  # ConfigMaps there and nothing else.
+  local kinds nss
+  kinds="$(printf '%s\n' "$EH_PROVIDERS_YAML" | sed -n 's/^kind:[[:space:]]*//p' | sort -u | tr '\n' ' ')"
+  nss="$(printf '%s\n' "$EH_PROVIDERS_YAML" | sed -n 's/^  namespace:[[:space:]]*//p' | sort -u | tr '\n' ' ')"
+  EH_PROVIDER_IDS="$(printf '%s\n' "$EH_PROVIDERS_YAML" |
+    sed -n 's/^    trustyai\.opendatahub\.io\/evalhub-provider-name:[[:space:]]*//p' | tr -d '"' | tr '\n' ' ')"
+  EH_PROVIDER_IDS="${EH_PROVIDER_IDS% }"
+  EH_PROVIDER_CMS="$(printf '%s\n' "$EH_PROVIDERS_YAML" | sed -n 's/^  name:[[:space:]]*//p' | tr '\n' ' ')"
+  EH_PROVIDER_CMS="${EH_PROVIDER_CMS% }"
+  if [ -z "$EH_PROVIDER_IDS" ]; then
+    eh_fail "the amortized chart $chart${ver:+ $ver} rendered no Eval Hub providers"
+    return
+  fi
+  if [ "$kinds" != "ConfigMap " ] || [ "$nss" != "$EH_APPNS " ] ||
+     [ "$(printf '%s' "$EH_PROVIDER_IDS" | wc -w)" -ne "$(printf '%s' "$EH_PROVIDER_CMS" | wc -w)" ]; then
+    eh_fail "the amortized chart $chart${ver:+ $ver} rendered more than provider ConfigMaps in $EH_APPNS (kinds: ${kinds% }; namespaces: ${nss% })"
+    return
+  fi
+  eh_info "providers $EH_PROVIDER_IDS, from $chart${ver:+ $ver}"
+
+  # 8. Privileges: the chart's objects, the provider ConfigMaps, the Hub's spec.providers.
   local r
   for r in configmaps networkpolicies.networking.k8s.io; do
     oc auth can-i create "$r" -n "$EH_NS" >/dev/null 2>&1 || { eh_fail "can't create $r in $EH_NS"; return; }
   done
-  oc auth can-i create configmaps -n "$EH_APPNS" >/dev/null 2>&1 || { eh_fail "can't create configmaps in $EH_APPNS (Amortized's provider)"; return; }
+  # Server-side apply needs patch, and create for a ConfigMap that isn't there yet.
+  for r in create patch; do
+    oc auth can-i "$r" configmaps -n "$EH_APPNS" >/dev/null 2>&1 || { eh_fail "can't $r configmaps in $EH_APPNS (Amortized's providers)"; return; }
+  done
   oc auth can-i patch evalhubs.trustyai.opendatahub.io -n "$EH_NS" >/dev/null 2>&1 || { eh_fail "can't patch evalhubs in $EH_NS (the Hub's spec.providers)"; return; }
   if [ "$EH_MODE" = create ]; then
     local need=evalhubs.trustyai.opendatahub.io

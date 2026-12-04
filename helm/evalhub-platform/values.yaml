@@ -2,8 +2,8 @@
 # release into the Hub's namespace after its read-only checks (RHOAI 3.6+, Hub 1.0.3+).
 evalhub:
   # true: create a multi-tenant Hub (an EvalHub resource) in this namespace. false: reuse the
-  # Hub already here; this release then adds only the provider ConfigMap and the
-  # NetworkPolicy below.
+  # Hub already here; this release then adds only the NetworkPolicy below. Amortized's
+  # providers aren't in this chart: install.sh renders them from the amortized chart.
   create: true
   # The EvalHub resource's name. Its Service is https://<name>.<namespace>.svc:8443.
   name: evalhub
@@ -23,19 +23,6 @@ evalhub:
     # An existing database: a Secret in this namespace with the key db-url
     # (postgresql://user:password@host:5432/db?sslmode=...).
     existingSecret: ""
-
-  # Amortized's task provider, a system provider ConfigMap in RHOAI's applications namespace.
-  # The operator copies it into a Hub only when the Hub's spec.providers lists the ID;
-  # install.sh adds it there and uninstall.sh takes it out.
-  provider:
-    id: amortized
-    # RHOAI's applications namespace (DSCInitialization spec.applicationsNamespace), where the
-    # operator looks up system providers. install.sh passes the cluster's.
-    namespace: redhat-ods-applications
-    # ghcr.io/amortized-ai/evalhub-adapter@sha256:<digest>. A digest, never a tag: the
-    # server checks the image it runs against this pin. install.sh resolves :latest to its
-    # digest unless a release file sets this.
-    adapterImage: ""
 
   # Amortized servers call the Hub API directly. RHOAI 3.6's own policy on the Hub admits
   # only the router, the dashboard, the operator and evaluation jobs, so this adds a

@@ -27,7 +27,7 @@ studio-gateway:
 pluginFrontend:
   image:
     tag: sha-<plugin>                 # dashboard plugin (amortized-studio)
-evalhub:                              # read by install.sh for the evalhub-platform release
+evalhub:                              # read by install.sh: the task adapter in Amortized's providers
   provider:
     adapterImage: ghcr.io/amortized-ai/evalhub-adapter@sha256:<digest>   # Eval Hub task adapter
 ```

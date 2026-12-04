@@ -144,7 +144,8 @@ Either way, Amortized's providers come from the amortized chart the gateway inst
 provider, and the lm-eval and LightEval benchmark providers in charts that have them.
 `install.sh` renders them, applies them as system ConfigMaps in RHOAI's applications
 namespace, and adds their IDs to the Hub's `spec.providers`, which restarts the Hub.
-`uninstall.sh` takes the IDs out and deletes the ConfigMaps.
+Each ConfigMap is labelled `amortized.ai/created-by=amortized-deploy`; `uninstall.sh`
+takes the IDs out, then deletes the ConfigMaps with that label.
 
 Other knobs:
 
@@ -185,10 +186,10 @@ the enterprise MLflow** and other users' backends. It runs:
 1. `helm uninstall amortized-rhoai -n <gateway-ns>` — pre-delete hooks de-register the nav
    (dashboard reverts to the `federation-config` ConfigMap baseline; operator back to
    `Ready=True`) and delete the copied `openshell-client-tls` Secret.
-2. Amortized's providers: the `spec.providers` entries install added, then their ConfigMaps
-   in RHOAI's applications namespace. Then `helm uninstall evalhub-platform` — the Hub and its
-   database if install created them, or only the NetworkPolicy on a reused Hub. The Hub
-   namespace is deleted only if install created it.
+2. The `spec.providers` entries install added to the Hub, then `helm uninstall
+   evalhub-platform` — the Hub and its database if install created them, or only the
+   NetworkPolicy on a reused Hub. The Hub namespace is deleted only if install created it.
+   Last, Amortized's provider ConfigMaps in RHOAI's applications namespace (by their label).
 3. `openshell-platform/uninstall.sh <openshell-ns>` — the Sandbox CRs, the `openshell-platform`
    release, the `sandboxes.agents.x-k8s.io` CRD, and ns `<openshell-ns>` + `agent-sandbox-system`.
    (Plain `helm uninstall` leaves the CRD + namespace behind — hence the script.)

@@ -164,17 +164,6 @@ hub_off() {
   echo ">> Eval Hub OFF: $1"
   echo ">>   New users' evaluations use the native engine. EVALHUB=on makes this an error."
 }
-# uninstall.sh deletes the provider ConfigMaps named in amortized.ai/providers
-# (<namespace>:<name>,...): they carry no label of Amortized's own. Recorded as soon as the
-# Hub exists, so a later failed step doesn't hide them; a union, so a re-run with a chart that
-# has fewer providers keeps the earlier ones listed.
-eh_record_providers() {
-  local prev cms="$EH_PROVIDER_CMS"
-  prev="$(oc get evalhub "$EH_NAME" -n "$EH_NS" -o jsonpath='{.metadata.annotations.amortized\.ai/providers}')" || return 1
-  if [ -n "$prev" ] && [ "${prev%%:*}" = "$EH_APPNS" ]; then cms="${prev#*:} $cms"; fi
-  cms="$(printf '%s' "$cms" | tr -s ', ' '\n' | awk 'NF && !seen[$0]++' | paste -sd, -)"
-  oc annotate evalhub "$EH_NAME" -n "$EH_NS" --overwrite "amortized.ai/providers=$EH_APPNS:$cms"
-}
 # The operator copies a system provider into a Hub only when spec.providers lists it.
 # amortized.ai/added-providers tells uninstall.sh which entries install added;
 # amortized.ai/providers-hash changes with the providers' content, so the operator copies it
@@ -247,11 +236,15 @@ else
     fi
     # The providers go in before the release: the operator fails to reconcile a Hub whose
     # spec.providers lists an ID with no ConfigMap, and upgrading an earlier install removes
-    # that install's provider ConfigMap. Server-side apply: a client-side apply would copy each
-    # ConfigMap into an annotation, and the lm-eval catalog alone is over 100 KB (the limit for
-    # all annotations is 256 KiB).
+    # that install's provider ConfigMap. Each ConfigMap is labelled before it's applied, so
+    # uninstall.sh finds every one install applied, even when a later step fails (a created Hub
+    # doesn't exist yet to record them on). -o json: with -o yaml, `oc label` writes the
+    # ConfigMaps without `---` between them, and apply reads only the last. Server-side apply: a client-side apply would copy
+    # each ConfigMap into an annotation, and the lm-eval catalog alone is over 100 KB (the limit
+    # for all annotations is 256 KiB).
     echo ">> Amortized's providers ($EH_PROVIDER_IDS) -> $EH_APPNS"
     if ! printf '%s\n' "$EH_PROVIDERS_YAML" |
+        oc label --local -f - amortized.ai/created-by=amortized-deploy -o json |
         oc apply --server-side --force-conflicts --field-manager=amortized-deploy -f -; then
       hub_ready=0
       hub_off "couldn't apply Amortized's provider ConfigMaps in $EH_APPNS (output above)"
@@ -264,9 +257,6 @@ else
         ${DB_ARGS[@]+"${DB_ARGS[@]}"}; then
       hub_ready=0
       hub_off "helm install of evalhub-platform in $EH_NS failed (output above)"
-    elif ! eh_record_providers; then
-      hub_ready=0
-      hub_off "couldn't record Amortized's providers on Hub $EH_NS/$EH_NAME (output above)"
     elif ! oc wait "evalhub/$EH_NAME" -n "$EH_NS" --for=condition=Ready --timeout="${EVALHUB_WAIT:-300}s"; then
       hub_ready=0
       hub_off "Hub $EH_NS/$EH_NAME isn't Ready after ${EVALHUB_WAIT:-300}s: $(eh_hub_not_ready "$EH_NAME" "$EH_NS") (left installed: oc get evalhub -n $EH_NS)"

@@ -7,10 +7,10 @@
 #   1. the amortized-rhoai umbrella release (its pre-delete hooks de-register the dashboard
 #      nav — reverting to the federation-config ConfigMap baseline, operator back to Ready —
 #      and delete the copied openshell-client-tls Secret);
-#   2. Amortized's providers (the ConfigMaps install applied in RHOAI's applications namespace
-#      and the spec.providers entries it added), then the evalhub-platform release: the Hub and
-#      its database when install created them, or only network policy on a reused Hub; plus
-#      the Hub namespace when install created it (label amortized.ai/created-by=amortized-deploy);
+#   2. the spec.providers entries install added to the Hub; the evalhub-platform release (the
+#      Hub and its database when install created them, or only network policy on a reused Hub)
+#      and the Hub namespace when install created it (label amortized.ai/created-by=amortized-deploy);
+#      then Amortized's provider ConfigMaps in RHOAI's applications namespace (the same label);
 #   3. the openshell-platform release + the sandboxes CRD + ns openshell/agent-sandbox-system
 #      (via that chart's uninstall.sh, since plain `helm uninstall` leaves the CRD + ns);
 #   4. the gateway namespace + every per-user amz-<user>-<hash> namespace (each holds a core
@@ -48,13 +48,7 @@ if [ -n "$hub_ns" ]; then
         oc patch "$hub" -n "$hub_ns" --type json -p "[{\"op\":\"remove\",\"path\":\"/spec/providers/$idx\"}]" || echo "   (couldn't take $id out of $hub — continuing)"
       fi
     done
-    cms="$(oc get "$hub" -n "$hub_ns" -o jsonpath='{.metadata.annotations.amortized\.ai/providers}' 2>/dev/null)"
-    if [ -n "$cms" ]; then
-      for cm in $(printf '%s' "${cms#*:}" | tr ',' ' '); do
-        oc delete configmap "$cm" -n "${cms%%:*}" --ignore-not-found || echo "   (couldn't delete ConfigMap ${cms%%:*}/$cm — continuing)"
-      done
-    fi
-    oc annotate "$hub" -n "$hub_ns" amortized.ai/added-providers- amortized.ai/providers- amortized.ai/providers-hash- \
+    oc annotate "$hub" -n "$hub_ns" amortized.ai/added-providers- amortized.ai/providers-hash- \
       amortized.ai/added-provider- amortized.ai/provider-image- >/dev/null 2>&1 || true
   done
   # --wait: the EvalHub's finalizer lets the operator clean up its tenant namespaces first.
@@ -67,6 +61,11 @@ if [ -n "$hub_ns" ]; then
 else
   echo "   (release not found — skipping)"
 fi
+# install applies the provider ConfigMaps before the release, so they can exist without it.
+appns="$(oc get dscinitialization -o jsonpath='{.items[0].spec.applicationsNamespace}' 2>/dev/null || true)"
+oc delete configmap -n "${appns:-redhat-ods-applications}" --ignore-not-found \
+  -l amortized.ai/created-by=amortized-deploy,trustyai.opendatahub.io/evalhub-provider-type=system ||
+  echo "   (couldn't delete Amortized's provider ConfigMaps — continuing)"
 
 if [ "${SKIP_OPENSHELL:-0}" != "1" ]; then
   echo ">> [3/5] uninstall the OpenShell platform (ns '$OPENSHELL_NS')"

@@ -50,11 +50,12 @@ lists their IDs in the Hub's `spec.providers`:
   it, the default returns, and the next `helm upgrade` conflicts on the field. `install.sh`
   appends Amortized's provider IDs to `providers` outside Helm.
 - **The providers in `spec.providers`.** The operator copies only listed providers.
-  `install.sh` adds each ID that's missing and marks the Hub with three annotations:
-  `amortized.ai/added-providers` (the IDs it added), `amortized.ai/providers` (the ConfigMaps
-  it applied, `<namespace>:<name>,...`) and `amortized.ai/providers-hash` (changes with their
-  content, so the operator copies new content in). `uninstall.sh` removes the IDs it added,
-  then deletes the ConfigMaps.
+  `install.sh` adds each ID that's missing and marks the Hub with two annotations:
+  `amortized.ai/added-providers` (the IDs it added) and `amortized.ai/providers-hash`
+  (changes with their content, so the operator copies new content in). It labels each
+  ConfigMap `amortized.ai/created-by=amortized-deploy` before applying it, so a failed step
+  later on doesn't hide one. `uninstall.sh` removes the IDs it added, then deletes the
+  ConfigMaps with that label.
 - **The providers outside this release.** One copy: the amortized chart defines them.
   Rendering them from the gateway's chart version keeps the
   benchmark images and catalogs from the same release as the users' servers and their compat

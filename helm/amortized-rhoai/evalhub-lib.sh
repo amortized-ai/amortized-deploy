@@ -280,6 +280,8 @@ evalhub_check() {
     return
   fi
   rm -f "$err"
+  # Rendering an OCI chart prints "Pulled: …" and "Digest: …" on stdout before the YAML.
+  EH_PROVIDERS_YAML="$(printf '%s\n' "$EH_PROVIDERS_YAML" | sed -n '/^---/,$p')"
   # Install applies this as is in RHOAI's applications namespace, so it must hold provider
   # ConfigMaps there and nothing else.
   local kinds nss

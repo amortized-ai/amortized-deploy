@@ -39,7 +39,7 @@ if [ -n "$hub_ns" ]; then
   # install.sh listed Amortized's providers on the Hub; take them out first, or the operator
   # can't reconcile the Hub once their ConfigMaps are gone. (amortized.ai/added-provider and
   # provider-image: the single-provider annotations of earlier installs, whose ConfigMap the
-  # release itself removes.)
+  # release itself removes; amortized.ai/providers: earlier installs' ConfigMap list.)
   for hub in $(oc get evalhub -n "$hub_ns" -o name 2>/dev/null); do
     added="$(oc get "$hub" -n "$hub_ns" -o jsonpath='{.metadata.annotations.amortized\.ai/added-providers},{.metadata.annotations.amortized\.ai/added-provider}' 2>/dev/null)"
     for id in $(printf '%s' "$added" | tr ',' ' '); do
@@ -49,7 +49,7 @@ if [ -n "$hub_ns" ]; then
       fi
     done
     oc annotate "$hub" -n "$hub_ns" amortized.ai/added-providers- amortized.ai/providers-hash- \
-      amortized.ai/added-provider- amortized.ai/provider-image- >/dev/null 2>&1 || true
+      amortized.ai/added-provider- amortized.ai/provider-image- amortized.ai/providers- >/dev/null 2>&1 || true
   done
   # --wait: the EvalHub's finalizer lets the operator clean up its tenant namespaces first.
   helm uninstall evalhub-platform -n "$hub_ns" --wait --timeout 5m || echo "   (uninstall failed — continuing)"

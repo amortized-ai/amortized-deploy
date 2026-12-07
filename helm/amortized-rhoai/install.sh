@@ -186,12 +186,13 @@ eh_add_providers() {
         ;;
     esac
   done
-  # amortized.ai/added-provider and provider-image: the single-provider annotations of earlier installs.
+  # Earlier installs' annotations: amortized.ai/added-provider and provider-image (one provider),
+  # amortized.ai/providers (the ConfigMaps, now found by their label).
   added="$(printf '%s' "$added" | tr ',' '\n' | awk 'NF && !seen[$0]++' | paste -sd, -)"
   oc annotate evalhub "$EH_NAME" -n "$EH_NS" --overwrite \
     "amortized.ai/added-providers=$added" \
     "amortized.ai/providers-hash=$(printf '%s' "$EH_PROVIDERS_YAML" | cksum | awk '{ print $1 }')" \
-    amortized.ai/added-provider- amortized.ai/provider-image- || return 1
+    amortized.ai/added-provider- amortized.ai/provider-image- amortized.ai/providers- || return 1
   for _ in $(seq 1 60); do
     want="$(oc get deploy "$EH_NAME" -n "$EH_NS" -o jsonpath='{.spec.template.spec.volumes[*].projected.sources[*].configMap.name}' 2>/dev/null)"
     missing=""

@@ -8,8 +8,9 @@
 #      CRD + gateway + privileged SCC). The two `--set ...=null` flags clear the NVIDIA
 #      subchart's securityContext so the restricted-v2 SCC injects a uid (Helm ignores
 #      file-level nulls, so they must come from the CLI).
-#   2. evalhub-platform    -> the Hub's namespace (a multi-tenant Eval Hub + Amortized's task
-#      provider), or only the provider when an existing Hub is reused. See below.
+#   2. evalhub-platform    -> the Hub's namespace (a multi-tenant Eval Hub), or only network
+#      access when an existing Hub is reused. Amortized's providers come from the amortized
+#      chart, outside this release. See below.
 #   3. amortized-rhoai     -> the gateway namespace (studio-gateway + nav registration +
 #      the openshell-client-tls copy hook, pointed at the OpenShell namespace).
 #
@@ -22,9 +23,13 @@
 #   on    the same, but a failed check or install aborts.
 #   off   skip it.
 # The cluster's only multi-tenant Hub is reused; with none, one is created in
-# amortized-evalhub. EVALHUB_NAMESPACE / EVALHUB_NAME pick another. The task adapter is
-# ghcr.io/amortized-ai/evalhub-adapter:latest resolved to a digest, unless a -f release file
-# pins evalhub.provider.adapterImage or EVALHUB_ADAPTER_IMAGE is set. A created Hub gets a
+# amortized-evalhub. EVALHUB_NAMESPACE / EVALHUB_NAME pick another. Amortized's providers
+# (task, and benchmarks where the chart has them) are rendered from the amortized chart the
+# gateway installs per user (studio-gateway.chart, from a -f release file or --set), applied
+# as system ConfigMaps in RHOAI's applications namespace, and listed in the Hub's
+# spec.providers; EVALHUB_CHART=<local chart dir> renders them from a checkout instead. The task
+# adapter is ghcr.io/amortized-ai/evalhub-adapter:latest resolved to a digest, unless a -f
+# release file pins evalhub.provider.adapterImage or EVALHUB_ADAPTER_IMAGE is set. A created Hub gets a
 # bundled Postgres; EVALHUB_DB_SECRET names a Secret (key db-url) in the Hub namespace to use an
 # existing database instead; a re-run keeps the database the Hub already uses. EVALHUB_WAIT
 # (seconds, default 300) bounds the wait for the Hub to be Ready. Install never changes RHOAI's own Hub image.
@@ -60,6 +65,24 @@ if [ -z "${EVALHUB_ADAPTER_IMAGE:-}" ]; then
   done
 fi
 export EVALHUB_ADAPTER_IMAGE="${EVALHUB_ADAPTER_IMAGE:-}"
+
+# The amortized chart the gateway will install per user, read from the umbrella rendered with
+# this install's own arguments (so -f release files and --set count). Amortized's Eval Hub
+# providers are rendered from the same chart. A rendering error here is the one step 3 would hit,
+# so stop before any change.
+helm dependency build "$CHART_DIR"
+if [ "$EVALHUB" != off ] && [ -z "${EVALHUB_CHART:-}" ]; then
+  if ! gw="$(helm template amortized-rhoai "$CHART_DIR" "$@" \
+      --show-only charts/studio-gateway/templates/deployment.yaml 2>&1)"; then
+    printf '%s\n' "$gw" >&2
+    echo >&2 ">> can't render the amortized-rhoai chart with these arguments (output above)"
+    exit 1
+  fi
+  gw_env() { printf '%s\n' "$gw" | awk -v n="$1" '$0 ~ "name: " n "$" { getline; sub(/.*value: */, ""); gsub(/"/, ""); print; exit }'; }
+  EVALHUB_CHART="$(gw_env AMORTIZED_CHART_OCI)"
+  EVALHUB_CHART_VERSION="$(gw_env AMORTIZED_CHART_VERSION)"
+fi
+export EVALHUB_CHART="${EVALHUB_CHART:-}" EVALHUB_CHART_VERSION="${EVALHUB_CHART_VERSION:-}"
 
 # --- Pre-flight gate --------------------------------------------------------------
 # Fail fast: run the read-only checker before any cluster change so we never half-apply a
@@ -141,33 +164,48 @@ hub_off() {
   echo ">> Eval Hub OFF: $1"
   echo ">>   New users' evaluations use the native engine. EVALHUB=on makes this an error."
 }
-# The operator copies a system provider into a Hub only when spec.providers lists it. The
-# added-provider annotation tells uninstall.sh to take the entry out; the provider-image
-# annotation makes the operator copy a new adapter in.
-EH_PROVIDER=amortized
-eh_add_provider() {
-  local providers op want="$EH_NAME-provider-$EH_PROVIDER"
-  providers="$(oc get evalhub "$EH_NAME" -n "$EH_NS" -o jsonpath='{.spec.providers[*]}')" || return 1
-  case " $providers " in
-    *" $EH_PROVIDER "*) ;;
-    *)
-      if [ -n "$providers" ]; then
-        op="{\"op\":\"add\",\"path\":\"/spec/providers/-\",\"value\":\"$EH_PROVIDER\"}"
-      else
-        op="{\"op\":\"add\",\"path\":\"/spec/providers\",\"value\":[\"$EH_PROVIDER\"]}"
-      fi
-      oc patch evalhub "$EH_NAME" -n "$EH_NS" --type json -p "[$op]" || return 1
-      oc annotate evalhub "$EH_NAME" -n "$EH_NS" "amortized.ai/added-provider=$EH_PROVIDER" --overwrite || return 1
-      ;;
-  esac
-  oc annotate evalhub "$EH_NAME" -n "$EH_NS" "amortized.ai/provider-image=${EH_ADAPTER##*@}" --overwrite || return 1
-  for _ in $(seq 1 60); do
-    case " $(oc get deploy "$EH_NAME" -n "$EH_NS" -o jsonpath='{.spec.template.spec.volumes[*].projected.sources[*].configMap.name}' 2>/dev/null) " in
-      *" $want "*) oc rollout status "deploy/$EH_NAME" -n "$EH_NS" --timeout="${EVALHUB_WAIT:-300}s"; return ;;
+# The operator copies a system provider into a Hub only when spec.providers lists it.
+# amortized.ai/added-providers tells uninstall.sh which entries install added;
+# amortized.ai/providers-hash changes with the providers' content, so the operator copies it
+# in again.
+eh_add_providers() {
+  local providers id op added want missing
+  added="$(oc get evalhub "$EH_NAME" -n "$EH_NS" -o jsonpath='{.metadata.annotations.amortized\.ai/added-providers},{.metadata.annotations.amortized\.ai/added-provider}')" || return 1
+  for id in $EH_PROVIDER_IDS; do
+    providers="$(oc get evalhub "$EH_NAME" -n "$EH_NS" -o jsonpath='{.spec.providers[*]}')" || return 1
+    case " $providers " in
+      *" $id "*) ;;
+      *)
+        if [ -n "$providers" ]; then
+          op="{\"op\":\"add\",\"path\":\"/spec/providers/-\",\"value\":\"$id\"}"
+        else
+          op="{\"op\":\"add\",\"path\":\"/spec/providers\",\"value\":[\"$id\"]}"
+        fi
+        oc patch evalhub "$EH_NAME" -n "$EH_NS" --type json -p "[$op]" || return 1
+        added="$added,$id"
+        ;;
     esac
+  done
+  # Earlier installs' annotations: amortized.ai/added-provider and provider-image (one provider),
+  # amortized.ai/providers (the ConfigMaps, now found by their label).
+  added="$(printf '%s' "$added" | tr ',' '\n' | awk 'NF && !seen[$0]++' | paste -sd, -)"
+  oc annotate evalhub "$EH_NAME" -n "$EH_NS" --overwrite \
+    "amortized.ai/added-providers=$added" \
+    "amortized.ai/providers-hash=$(printf '%s' "$EH_PROVIDERS_YAML" | cksum | awk '{ print $1 }')" \
+    amortized.ai/added-provider- amortized.ai/provider-image- amortized.ai/providers- || return 1
+  for _ in $(seq 1 60); do
+    want="$(oc get deploy "$EH_NAME" -n "$EH_NS" -o jsonpath='{.spec.template.spec.volumes[*].projected.sources[*].configMap.name}' 2>/dev/null)"
+    missing=""
+    for id in $EH_PROVIDER_IDS; do
+      case " $want " in *" $EH_NAME-provider-$id "*) ;; *) missing="$missing $EH_NAME-provider-$id";; esac
+    done
+    if [ -z "$missing" ]; then
+      oc rollout status "deploy/$EH_NAME" -n "$EH_NS" --timeout="${EVALHUB_WAIT:-300}s"
+      return
+    fi
     sleep 5
   done
-  echo >&2 ">> the operator didn't mount $want in the Hub within 5 minutes"
+  echo >&2 ">> the operator didn't mount$missing in the Hub within 5 minutes"
   return 1
 }
 if [ "$EVALHUB" = off ]; then
@@ -197,13 +235,25 @@ else
     if [ -n "$EH_DB_SECRET" ]; then
       DB_ARGS=(--set evalhub.database.bundled=false --set "evalhub.database.existingSecret=$EH_DB_SECRET")
     fi
-    if ! helm upgrade --install evalhub-platform "$HELM_DIR/evalhub-platform" \
+    # The providers go in before the release: the operator fails to reconcile a Hub whose
+    # spec.providers lists an ID with no ConfigMap, and upgrading an earlier install removes
+    # that install's provider ConfigMap. Each ConfigMap is labelled before it's applied, so
+    # uninstall.sh finds every one install applied, even when a later step fails (a created Hub
+    # doesn't exist yet to record them on). -o json: with -o yaml, `oc label` writes the
+    # ConfigMaps without `---` between them, and apply reads only the last. Server-side apply: a client-side apply would copy
+    # each ConfigMap into an annotation, and the lm-eval catalog alone is over 100 KB (the limit
+    # for all annotations is 256 KiB).
+    echo ">> Amortized's providers ($EH_PROVIDER_IDS) -> $EH_APPNS"
+    if ! printf '%s\n' "$EH_PROVIDERS_YAML" |
+        oc label --local -f - amortized.ai/created-by=amortized-deploy -o json |
+        oc apply --server-side --force-conflicts --field-manager=amortized-deploy -f -; then
+      hub_ready=0
+      hub_off "couldn't apply Amortized's provider ConfigMaps in $EH_APPNS (output above)"
+    elif ! helm upgrade --install evalhub-platform "$HELM_DIR/evalhub-platform" \
         --namespace "$EH_NS" \
         --set "evalhub.create=$([ "$EH_MODE" = create ] && echo true || echo false)" \
         --set "evalhub.name=$EH_NAME" \
         --set "evalhub.mlflowTrackingUri=$MLFLOW_URI" \
-        --set "evalhub.provider.adapterImage=$EH_ADAPTER" \
-        --set "evalhub.provider.namespace=$EH_APPNS" \
         --set "evalhub.serverAccess.enabled=$server_access" \
         ${DB_ARGS[@]+"${DB_ARGS[@]}"}; then
       hub_ready=0
@@ -212,9 +262,9 @@ else
       hub_ready=0
       hub_off "Hub $EH_NS/$EH_NAME isn't Ready after ${EVALHUB_WAIT:-300}s: $(eh_hub_not_ready "$EH_NAME" "$EH_NS") (left installed: oc get evalhub -n $EH_NS)"
     fi
-    if [ "$hub_ready" = 1 ] && ! eh_add_provider; then
+    if [ "$hub_ready" = 1 ] && ! eh_add_providers; then
       hub_ready=0
-      hub_off "couldn't list Amortized's provider on Hub $EH_NS/$EH_NAME (output above)"
+      hub_off "couldn't list Amortized's providers on Hub $EH_NS/$EH_NAME (output above)"
     fi
     if [ "$hub_ready" = 1 ]; then
       echo ">> Eval Hub ON: $EH_URL"
@@ -231,7 +281,6 @@ fi
 
 echo ">> [3/3] Amortized RHOAI tier -> namespace '$GATEWAY_NS'"
 
-helm dependency build "$CHART_DIR"
 helm upgrade --install amortized-rhoai "$CHART_DIR" \
   --namespace "$GATEWAY_NS" --create-namespace \
   --set openshellClientTls.sourceNamespace="$OPENSHELL_NS" \

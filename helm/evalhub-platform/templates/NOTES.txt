@@ -6,7 +6,7 @@ Created the Hub {{ .Values.evalhub.name }}. Wait until the operator reports it R
   oc wait evalhub/{{ .Values.evalhub.name }} -n {{ .Release.Namespace }} --for=condition=Ready --timeout=5m
 {{- else }}
 
-Reusing the Hub {{ .Values.evalhub.name }} in this namespace: added Amortized's provider{{ if .Values.evalhub.serverAccess.enabled }} and server access{{ end }} only.
+Reusing the Hub {{ .Values.evalhub.name }} in this namespace: {{ if .Values.evalhub.serverAccess.enabled }}added server access only{{ else }}added nothing{{ end }}.
 {{- end }}
 
 Service: https://{{ .Values.evalhub.name }}.{{ .Release.Namespace }}.svc:8443

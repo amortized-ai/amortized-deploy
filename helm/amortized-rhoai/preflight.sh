@@ -19,6 +19,9 @@
 #                      run; with auto, it is a warning (install continues with Hub off).
 #   EVALHUB_NAMESPACE / EVALHUB_NAME / EVALHUB_ADAPTER_IMAGE / EVALHUB_DB_SECRET /
 #   EVALHUB_ALLOW_RHOAI35  as install.sh.
+#   EVALHUB_CHART / EVALHUB_CHART_VERSION   the amortized chart Amortized's providers are
+#                      rendered from. Run alone: the newest published chart; install.sh
+#                      passes the one the gateway installs.
 #
 # Exit 0 if every REQUIRED check passes, 1 if any required check fails. Warnings never
 # fail the run (they flag things whose real test happens in-cluster). Safe as a CI gate.

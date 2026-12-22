@@ -1,0 +1,34 @@
+# Pinned release — 0.4.0
+#
+# A reproducible set: the core chart structure + every image pinned to the 0.4.0 release, so
+# restarts and re-installs are stable. Install (from helm/amortized-rhoai):
+#
+#   ./install.sh amortized-gateway -f releases/0.4.0.yaml
+#
+# Source: amortized v0.4.0 tag (GitHub release v0.4.0, #609) — GRPO and LoRA GRPO training
+# (#590), Eval Hub as an opt-in evaluation engine (#581, #588, #602), LLM endpoint checks at
+# job validation (#571) and API keys kept out of job configs (#583); core chart 0.6.0; every
+# control-plane and job image at :0.4.0. The training image (built upstream, training-hub
+# 0.12.2) is :0.4.0, retagged from :latest at the v0.4.0 tag by containers.yml retag-training —
+# verified present in ghcr (same digest as :thub-0.12.2). Upgrading from 0.3.0: the server's
+# migrate init container applies DB migrations 0006–0008 automatically.
+#
+# Eval Hub: the task adapter is pinned below to the evalhub-adapter image built at the v0.4.0
+# tag (:0.4.0); the benchmark adapter images are pinned by core chart 0.6.0.
+# Tested on: RHOAI 3.5.2 with hack/rhoai-3.5-hub-1.0.3 (Hub 1.0.3), OpenShift 4.21.
+studio-gateway:
+  chart:
+    version: "0.6.0"                               # per-user core chart (OCI), 0.4.0 release
+  image:
+    tag: "0.4.0"                                   # studio-gateway
+  serverImageTag: "0.4.0"                          # per-user server (ghcr.io/amortized-ai/amortized); model-check follows it
+  jobImageTag: "0.4.0"                             # eval, data-designer (SDG), document
+  trainingImageTag: "0.4.0"                        # training (upstream; retagged from latest at v0.4.0)
+  morty:
+    image: ghcr.io/amortized-ai/morty:0.4.0        # OpenShell-sandboxed Morty
+pluginFrontend:
+  image:
+    tag: "0.4.0"                                   # dashboard plugin (amortized-studio)
+evalhub:                                           # read by install.sh: the task adapter in Amortized's providers
+  provider:
+    adapterImage: ghcr.io/amortized-ai/evalhub-adapter@sha256:fe8823cc7f2f9349673b24db1194d366fec4cb470b91dd39b38d303690bc579c   # :0.4.0

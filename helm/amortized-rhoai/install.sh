@@ -165,14 +165,18 @@ hub_off() {
   echo ">>   New users' evaluations use the native engine. EVALHUB=on makes this an error."
 }
 # The operator copies a system provider into a Hub only when spec.providers lists it.
+# The missing entries go in one patch: each patch rolls the Hub out again, and each Hub pod
+# replaces the Hub's provider list with its own mounted providers when it starts, so with one
+# patch per provider a pod from an earlier rollout can start last and drop a provider.
 # amortized.ai/added-providers tells uninstall.sh which entries install added;
 # amortized.ai/providers-hash changes with the providers' content, so the operator copies it
 # in again.
 eh_add_providers() {
-  local providers id op added want missing
+  local providers id op ops added want missing
   added="$(oc get evalhub "$EH_NAME" -n "$EH_NS" -o jsonpath='{.metadata.annotations.amortized\.ai/added-providers},{.metadata.annotations.amortized\.ai/added-provider}')" || return 1
+  providers="$(oc get evalhub "$EH_NAME" -n "$EH_NS" -o jsonpath='{.spec.providers[*]}')" || return 1
+  ops=""
   for id in $EH_PROVIDER_IDS; do
-    providers="$(oc get evalhub "$EH_NAME" -n "$EH_NS" -o jsonpath='{.spec.providers[*]}')" || return 1
     case " $providers " in
       *" $id "*) ;;
       *)
@@ -181,11 +185,15 @@ eh_add_providers() {
         else
           op="{\"op\":\"add\",\"path\":\"/spec/providers\",\"value\":[\"$id\"]}"
         fi
-        oc patch evalhub "$EH_NAME" -n "$EH_NS" --type json -p "[$op]" || return 1
+        ops="${ops:+$ops,}$op"
+        providers="$providers $id"
         added="$added,$id"
         ;;
     esac
   done
+  if [ -n "$ops" ]; then
+    oc patch evalhub "$EH_NAME" -n "$EH_NS" --type json -p "[$ops]" || return 1
+  fi
   # Earlier installs' annotations: amortized.ai/added-provider and provider-image (one provider),
   # amortized.ai/providers (the ConfigMaps, now found by their label).
   added="$(printf '%s' "$added" | tr ',' '\n' | awk 'NF && !seen[$0]++' | paste -sd, -)"

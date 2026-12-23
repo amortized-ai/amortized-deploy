@@ -42,12 +42,16 @@ if [ -n "$hub_ns" ]; then
   # release itself removes; amortized.ai/providers: earlier installs' ConfigMap list.)
   for hub in $(oc get evalhub -n "$hub_ns" -o name 2>/dev/null); do
     added="$(oc get "$hub" -n "$hub_ns" -o jsonpath='{.metadata.annotations.amortized\.ai/added-providers},{.metadata.annotations.amortized\.ai/added-provider}' 2>/dev/null)"
-    for id in $(printf '%s' "$added" | tr ',' ' '); do
-      idx="$(oc get "$hub" -n "$hub_ns" -o jsonpath='{range .spec.providers[*]}{@}{"\n"}{end}' 2>/dev/null | awk -v p="$id" '$0 == p { print NR - 1; exit }')"
-      if [ -n "$idx" ]; then
-        oc patch "$hub" -n "$hub_ns" --type json -p "[{\"op\":\"remove\",\"path\":\"/spec/providers/$idx\"}]" || echo "   (couldn't take $id out of $hub — continuing)"
-      fi
-    done
+    # All in one patch, as install.sh adds them: each patch rolls the Hub out again, and each Hub
+    # pod replaces the Hub's provider list with its own mounted providers when it starts, so with
+    # one patch per provider a pod from an earlier rollout can start last and list a removed
+    # provider again. Highest index first, so each removal leaves the earlier indexes in place.
+    ops="$(oc get "$hub" -n "$hub_ns" -o jsonpath='{range .spec.providers[*]}{@}{"\n"}{end}' 2>/dev/null |
+      awk -v added=",$added," 'NF && index(added, "," $0 ",") { print NR - 1 }' | sort -rn |
+      awk '{ printf "%s{\"op\":\"remove\",\"path\":\"/spec/providers/%d\"}", (NR > 1 ? "," : ""), $1 }')"
+    if [ -n "$ops" ]; then
+      oc patch "$hub" -n "$hub_ns" --type json -p "[$ops]" || echo "   (couldn't take Amortized's providers out of $hub — continuing)"
+    fi
     oc annotate "$hub" -n "$hub_ns" amortized.ai/added-providers- amortized.ai/providers-hash- \
       amortized.ai/added-provider- amortized.ai/provider-image- amortized.ai/providers- >/dev/null 2>&1 || true
   done
